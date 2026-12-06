@@ -457,7 +457,7 @@ namespace RavenM.Commands
         /// <returns></returns>
         public string[] SplitSingleArgument(string originalCommandTrimed)
         {
-            return originalCommandTrimed.Substring(1, originalCommandTrimed.Length - 1).Split([' '], 2);
+            return originalCommandTrimed.Substring(1, originalCommandTrimed.Length - 1).Split(new[] { ' ' }, 2);
         }
         public bool ContainsCommand(string command)
         {

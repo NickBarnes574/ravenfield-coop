@@ -23,6 +23,13 @@ namespace RavenM
         [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
         static extern IntPtr LoadLibrary(string lpPathName);
 
+        // Fork: a missing Discord library must not stop the plugin, so copy failures are logged and skipped.
+        private static void TryCopy(string from, string to)
+        {
+            try { File.Copy(from, to); }
+            catch (Exception e) { Plugin.logger.LogWarning($"Discord library not copied ({e.Message}); Discord presence is off."); }
+        }
+
         private void Start()
         {
             if (Environment.OSVersion.Platform == PlatformID.Win32NT && !Environment.Is64BitProcess)
@@ -39,7 +46,7 @@ namespace RavenM
                     {
                         Plugin.logger.LogWarning("Linux Discord Library Not Found, Attempting to Copy it from lib folder");
                     
-                        File.Copy("BepInEx/plugins/lib/discord_game_sdk.so","ravenfield_Data/Plugins/discord_game_sdk.so");
+                        TryCopy("BepInEx/plugins/lib/discord_game_sdk.so","ravenfield_Data/Plugins/discord_game_sdk.so");
                     }
                 }
                 else if (Directory.Exists("ravenfield.app")) // Assume its the MacOS installation
@@ -48,13 +55,13 @@ namespace RavenM
                     {
                         Plugin.logger.LogWarning("MacOS Discord Library Not Found, Attempting to Copy it from lib folder");
                     
-                        File.Copy("BepInEx/plugins/lib/discord_game_sdk.dylib","ravenfield.app/Contents/Plugins/discord_game_sdk.dylib");
+                        TryCopy("BepInEx/plugins/lib/discord_game_sdk.dylib","ravenfield.app/Contents/Plugins/discord_game_sdk.dylib");
                     }
                     if (!File.Exists("ravenfield.app/Contents/Plugins/discord_game_sdk.bundle"))
                     {
                         Plugin.logger.LogWarning("MacOS Discord Library Not Found, Attempting to Copy it from lib folder");
                     
-                        File.Copy("BepInEx/plugins/lib/discord_game_sdk.bundle","ravenfield.app/Contents/Plugins/discord_game_sdk.bundle");
+                        TryCopy("BepInEx/plugins/lib/discord_game_sdk.bundle","ravenfield.app/Contents/Plugins/discord_game_sdk.bundle");
                     }
                 }
                 

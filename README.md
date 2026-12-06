@@ -1,3 +1,26 @@
+# Ravenfield Co-op (RavenM fork)
+
+A controller-friendly, easier-to-use fork of [RavenM Community Edition](https://github.com/RavenfieldCommunity/RavenM), the Ravenfield multiplayer mod (MIT license, original by ABigPickle / iliadsh). Works alongside [ravenfield-controller](https://github.com/NickBarnes574/ravenfield-controller) on Linux, Windows and macOS.
+
+## Fork status
+
+- Base: RavenM CE `e425ce6` (2026-11-28, EA40 support). Upstream is the `upstream` remote; merge it in for new game versions.
+- Changes so far: builds with Roslyn under mono (`./build.sh`), Discord library copy failures no longer abort Discord setup.
+- Plan: easy joining (main-menu Co-op button, Steam invites), controller-friendly lobby, co-op gameplay fixes. See the project plan doc.
+
+## Building on Linux
+
+```
+sudo apt install mono-devel curl unzip
+./build.sh /path/to/Ravenfield/BepInEx/core
+```
+
+Every player must run the same `RavenM.dll`: RavenM refuses joins when builds differ.
+
+---
+
+Upstream README follows.
+
 # RavenM
 
 A Ravenfield multiplayer mod.
