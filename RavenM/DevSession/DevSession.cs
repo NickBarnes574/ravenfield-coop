@@ -1,0 +1,382 @@
+// Gate A (Milestone 02, NET-01/02): developer-only connection harness. Host / Connect by IP / Disconnect over
+// SteamNetworkingSockets in IP mode (the same library RavenM's P2P path uses), so two game copies can connect
+// without a Steam lobby or a second account. Gate A carries only the handshake, pings and teardown: no gameplay.
+//
+// Off by default: nothing listens and no state exists until the player opens the panel (Ctrl+F10, only when
+// [DevSession] Enabled = true) and presses Host or Connect. The host listens on 127.0.0.1 unless BindLan = true.
+// Connections are owned here; IngameNetManager.OnConnectionStatus skips them (see Owns), so closing a dev
+// connection never sends the game back to the menu.
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+using BepInEx.Configuration;
+using Steamworks;
+using UnityEngine;
+
+namespace RavenM.DevSession
+{
+    public class DevSession : MonoBehaviour
+    {
+        public static DevSession instance;
+
+        public enum State { Off, Hosting, Connecting, Handshaking, Connected, Failed }
+        public State Current = State.Off;
+        public bool IsHost;
+        public string LastError = "";
+
+        ConfigEntry<bool> cfgEnabled, cfgBindLan, cfgAllowWithoutAuth;
+        ConfigEntry<int> cfgPort;
+        ConfigEntry<string> cfgAddress;
+
+        HSteamListenSocket listen = HSteamListenSocket.Invalid;
+        HSteamNetPollGroup poll = HSteamNetPollGroup.Invalid;
+        HSteamNetConnection toHost = HSteamNetConnection.Invalid;          // guest side
+        class Peer { public HSteamNetConnection Conn; public bool Welcomed; public float Since; public byte Id; public string Name = ""; public float LastHeard; }
+        readonly List<Peer> peers = new List<Peer>();                    // host side
+        Callback<SteamNetConnectionStatusChangedCallback_t> statusCb;
+
+        uint sessionId; byte myPeerId; string hostName = "";
+        float stateSince, lastPing, lastHeard; int rttMs = -1;
+        int msgsIn, msgsOut, dropped;
+        bool show; Rect win = new Rect(40, 120, 460, 10);
+        string addressField;
+        const int MaxGuests = 1;                // Gate A/B: one guest
+        const float HandshakeTimeout = 10f, PingEvery = 1f, SilenceTimeout = 15f;
+        static readonly System.Random rng = new System.Random();
+
+        public static void Init(GameObject host, ConfigFile c)
+        {
+            instance = host.AddComponent<DevSession>();
+            var s = instance;
+            s.cfgEnabled = c.Bind("DevSession", "Enabled", false, "Developer co-op harness (Milestone 02 Gate A). Ctrl+F10 opens the panel. Off = no listener, no session state.");
+            s.cfgPort = c.Bind("DevSession", "Port", 27515, "UDP port the host listens on.");
+            s.cfgBindLan = c.Bind("DevSession", "BindLan", false, "Host listens on all interfaces (LAN) instead of 127.0.0.1 only. Unauthenticated dev traffic: only on a trusted network.");
+            s.cfgAddress = c.Bind("DevSession", "HostAddress", "127.0.0.1:27515", "Address the guest connects to.");
+            s.cfgAllowWithoutAuth = c.Bind("DevSession", "AllowWithoutAuth", false, "Let IP connections skip Steam certificate auth (needed if two copies on one account fail to authenticate). Dev only.");
+            s.addressField = s.cfgAddress.Value;
+        }
+
+        // IngameNetManager.OnConnectionStatus calls this first and ignores what we own.
+        public static bool Owns(HSteamNetConnection conn, HSteamListenSocket sock)
+        {
+            var s = instance;
+            if (s == null || s.Current == State.Off) return false;
+            if (sock != HSteamListenSocket.Invalid && sock == s.listen) return true;
+            if (conn == s.toHost && conn != HSteamNetConnection.Invalid) return true;
+            foreach (var p in s.peers) if (p.Conn == conn) return true;
+            return false;
+        }
+
+        // ---------- identity of this copy ----------
+        static PeerInfo Me()
+        {
+            var i = new PeerInfo();
+            try { i.RavenMBuild = Plugin.BuildGUID; } catch { }
+            try
+            {
+                BepInEx.PluginInfo p;
+                if (BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue("nick.ravenfield.controller", out p)) i.ReloadedVersion = p.Metadata.Version.ToString();
+            }
+            catch { }
+            i.GameBuild = GameManager.instance != null ? "EA" + GameManager.instance.buildNumber : "";
+            try { i.Name = SteamFriends.GetPersonaName(); } catch { i.Name = "player"; }
+            // Test hook for the refusal path: start one copy with "-devsession-fake-build EA0".
+            var args = Environment.GetCommandLineArgs();
+            for (int k = 0; k + 1 < args.Length; k++) if (args[k] == "-devsession-fake-build") i.GameBuild = args[k + 1];
+            return i;
+        }
+
+        // ---------- actions ----------
+        void Log(string s) { Plugin.logger.LogInfo("[DevSession] " + s); }
+
+        void SetState(State st, string err = null)
+        {
+            if (st != Current) Log(Current + " -> " + st + (string.IsNullOrEmpty(err) ? "" : " (" + err + ")"));
+            Current = st; stateSince = Time.unscaledTime;
+            if (err != null) LastError = err;
+        }
+
+        void EnsureCallback()
+        {
+            if (statusCb == null) statusCb = Callback<SteamNetConnectionStatusChangedCallback_t>.Create(OnStatus);
+            if (cfgAllowWithoutAuth.Value) SetGlobalInt(23 /* k_ESteamNetworkingConfig_IP_AllowWithoutAuth (missing from this Steamworks.NET) */, 1);
+        }
+
+        static unsafe void SetGlobalInt(int key, int value)
+        {
+            SteamNetworkingUtils.SetConfigValue((ESteamNetworkingConfigValue)key, ESteamNetworkingConfigScope.k_ESteamNetworkingConfig_Global, IntPtr.Zero,
+                ESteamNetworkingConfigDataType.k_ESteamNetworkingConfig_Int32, (IntPtr)(&value));
+        }
+
+        public void Host()
+        {
+            if (Current != State.Off && Current != State.Failed) return;
+            try
+            {
+                EnsureCallback();
+                var addr = new SteamNetworkingIPAddr();
+                addr.Clear();
+                if (!cfgBindLan.Value) addr.SetIPv4(0x7F000001, (ushort)cfgPort.Value);   // 127.0.0.1
+                else addr.m_port = (ushort)cfgPort.Value;
+                listen = SteamNetworkingSockets.CreateListenSocketIP(ref addr, 0, null);
+                if (listen == HSteamListenSocket.Invalid) { SetState(State.Failed, "Could not listen on port " + cfgPort.Value + " (in use?)"); return; }
+                poll = SteamNetworkingSockets.CreatePollGroup();
+                sessionId = (uint)rng.Next(1, int.MaxValue);
+                IsHost = true; peers.Clear(); msgsIn = msgsOut = dropped = 0; LastError = "";
+                SetState(State.Hosting);
+                Log("Hosting session " + sessionId.ToString("X8") + " on " + (cfgBindLan.Value ? "all interfaces" : "127.0.0.1") + ":" + cfgPort.Value);
+            }
+            catch (Exception e) { SetState(State.Failed, "Host failed: " + e.Message); Teardown(); }
+        }
+
+        public void Connect(string address)
+        {
+            if (Current != State.Off && Current != State.Failed) return;
+            var addr = new SteamNetworkingIPAddr();
+            if (!addr.ParseString(address ?? "")) { SetState(State.Failed, "Not an address: " + address); return; }
+            if (addr.m_port == 0) addr.m_port = (ushort)cfgPort.Value;
+            try
+            {
+                EnsureCallback();
+                cfgAddress.Value = address;
+                IsHost = false; msgsIn = msgsOut = dropped = 0; LastError = ""; rttMs = -1;
+                toHost = SteamNetworkingSockets.ConnectByIPAddress(ref addr, 0, null);
+                if (toHost == HSteamNetConnection.Invalid) { SetState(State.Failed, "Connect refused locally"); return; }
+                SetState(State.Connecting);
+            }
+            catch (Exception e) { SetState(State.Failed, "Connect failed: " + e.Message); Teardown(); }
+        }
+
+        public void Disconnect(string reason = "Disconnected")
+        {
+            if (Current == State.Off) return;
+            var bye = Handshake.Encode(new DevMessage { Type = DevMsg.Bye, Reason = reason });
+            if (IsHost) foreach (var p in peers) Send(p.Conn, bye);
+            else if (toHost != HSteamNetConnection.Invalid) Send(toHost, bye);
+            Teardown();
+            SetState(State.Off, Current == State.Failed ? LastError : "");
+            Log("Disconnected: " + reason);
+        }
+
+        void Teardown()
+        {
+            foreach (var p in peers) SteamNetworkingSockets.CloseConnection(p.Conn, 0, "dev session closed", true);
+            peers.Clear();
+            if (toHost != HSteamNetConnection.Invalid) SteamNetworkingSockets.CloseConnection(toHost, 0, "dev session closed", true);
+            toHost = HSteamNetConnection.Invalid;
+            if (listen != HSteamListenSocket.Invalid) SteamNetworkingSockets.CloseListenSocket(listen);
+            listen = HSteamListenSocket.Invalid;
+            if (poll != HSteamNetPollGroup.Invalid) SteamNetworkingSockets.DestroyPollGroup(poll);
+            poll = HSteamNetPollGroup.Invalid;
+            sessionId = 0; myPeerId = 0; rttMs = -1; hostName = "";
+        }
+
+        void OnApplicationQuit() { if (Current != State.Off) Disconnect("Game closed"); }
+
+        // ---------- Steam connection events ----------
+        void OnStatus(SteamNetConnectionStatusChangedCallback_t cb)
+        {
+            if (!Owns(cb.m_hConn, cb.m_info.m_hListenSocket)) return;
+            var st = cb.m_info.m_eState;
+            if (IsHost)
+            {
+                if (st == ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_Connecting)
+                {
+                    // Transport accept only; the hello decides. Cap half-open connections too.
+                    if (peers.Count >= MaxGuests + 2 || SteamNetworkingSockets.AcceptConnection(cb.m_hConn) != EResult.k_EResultOK)
+                    { SteamNetworkingSockets.CloseConnection(cb.m_hConn, 0, "busy", false); return; }
+                    SteamNetworkingSockets.SetConnectionPollGroup(cb.m_hConn, poll);
+                    peers.Add(new Peer { Conn = cb.m_hConn, Since = Time.unscaledTime, LastHeard = Time.unscaledTime });
+                    Log("Transport connection accepted, waiting for hello");
+                }
+                else if (st == ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_ClosedByPeer || st == ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_ProblemDetectedLocally)
+                {
+                    var p = peers.Find(x => x.Conn == cb.m_hConn);
+                    if (p != null) { Log("Guest " + (p.Welcomed ? p.Name : "(no hello)") + " left: " + cb.m_info.m_eEndReason + " " + cb.m_info.m_szEndDebug); peers.Remove(p); }
+                    SteamNetworkingSockets.CloseConnection(cb.m_hConn, 0, null, false);
+                }
+            }
+            else
+            {
+                if (st == ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_Connected && Current == State.Connecting)
+                {
+                    SetState(State.Handshaking);
+                    Send(toHost, Handshake.Encode(new DevMessage { Type = DevMsg.Hello, Info = Me() }));
+                }
+                else if (st == ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_ClosedByPeer || st == ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_ProblemDetectedLocally)
+                {
+                    string why = Current == State.Connecting ? "Host unreachable (" + cb.m_info.m_eEndReason + ")" : "Connection lost: " + cb.m_info.m_szEndDebug;
+                    Teardown();
+                    SetState(State.Failed, LastError.StartsWith("Rejected") || LastError.StartsWith("Host closed") ? LastError : why);
+                }
+            }
+        }
+
+        // ---------- messages ----------
+        unsafe void Send(HSteamNetConnection c, byte[] data)
+        {
+            fixed (byte* p = data)
+            {
+                var r = SteamNetworkingSockets.SendMessageToConnection(c, (IntPtr)p, (uint)data.Length, Constants.k_nSteamNetworkingSend_Reliable, out long _);
+                if (r == EResult.k_EResultOK) msgsOut++;
+            }
+        }
+
+        void Update()
+        {
+            if (cfgEnabled == null) return;
+            if (cfgEnabled.Value && Input.GetKeyDown(KeyCode.F10) && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))) show = !show;
+            if (Current == State.Off || Current == State.Failed) return;
+
+            try { SteamNetworkingSockets.RunCallbacks(); } catch { }
+            float now = Time.unscaledTime;
+            if (IsHost) PumpHost(now); else PumpGuest(now);
+        }
+
+        int Receive(Func<IntPtr[], int, int> recv, Action<HSteamNetConnection, byte[]> handle)
+        {
+            var ptrs = new IntPtr[32];
+            int n = recv(ptrs, ptrs.Length);
+            for (int i = 0; i < n; i++)
+            {
+                var msg = Marshal.PtrToStructure<SteamNetworkingMessage_t>(ptrs[i]);
+                byte[] data = null;
+                if (msg.m_cbSize > 0 && msg.m_cbSize <= Handshake.MaxMessage) { data = new byte[msg.m_cbSize]; Marshal.Copy(msg.m_pData, data, 0, msg.m_cbSize); }
+                Release(ptrs[i]);
+                msgsIn++;
+                if (data == null) { dropped++; continue; }
+                handle(msg.m_conn, data);
+            }
+            return n;
+        }
+
+        static void Release(IntPtr p)
+        {
+            var rel = IngameNetManager.instance != null ? IngameNetManager.instance.SteamAPI_SteamNetworkingMessage_t_Release : null;
+            if (rel != null) rel.Invoke(null, new object[] { p });
+        }
+
+        void PumpHost(float now)
+        {
+            Receive((b, n) => SteamNetworkingSockets.ReceiveMessagesOnPollGroup(poll, b, n), (conn, data) =>
+            {
+                var p = peers.Find(x => x.Conn == conn);
+                if (p == null) { dropped++; return; }
+                var m = Handshake.Decode(data);
+                if (m == null) { dropped++; Log("Dropped malformed message from a guest"); return; }
+                p.LastHeard = now;
+                if (!p.Welcomed)
+                {
+                    int welcomed = peers.FindAll(x => x.Welcomed).Count;
+                    var reason = Handshake.Check(m, Me(), welcomed, MaxGuests);
+                    if (reason != null) { Reject(p, reason); return; }
+                    p.Welcomed = true; p.Id = (byte)(welcomed + 1); p.Name = m.Info.Name;
+                    Send(conn, Handshake.Encode(new DevMessage { Type = DevMsg.Welcome, SessionId = sessionId, PeerId = p.Id, Info = Me() }));
+                    Log("Welcomed " + p.Name + " as peer " + p.Id);
+                    SetState(State.Connected);
+                    return;
+                }
+                if (m.Type == DevMsg.Ping) Send(conn, Handshake.Encode(new DevMessage { Type = DevMsg.Pong, SessionId = m.SessionId, Stamp = m.Stamp }));
+                else if (m.Type == DevMsg.Bye) { Log("Guest said bye: " + m.Reason); SteamNetworkingSockets.CloseConnection(conn, 0, "bye", false); peers.Remove(p); }
+                else dropped++;
+            });
+            for (int i = peers.Count - 1; i >= 0; i--)
+            {
+                var p = peers[i];
+                if (!p.Welcomed && now - p.Since > HandshakeTimeout) Reject(p, "No hello within " + HandshakeTimeout + " s");
+                else if (p.Welcomed && now - p.LastHeard > SilenceTimeout) { Log("Guest " + p.Name + " timed out"); SteamNetworkingSockets.CloseConnection(p.Conn, 0, "timeout", false); peers.RemoveAt(i); }
+            }
+            if (Current == State.Connected && !peers.Exists(x => x.Welcomed)) SetState(State.Hosting);
+        }
+
+        void Reject(Peer p, string reason)
+        {
+            Log("Rejected a guest: " + reason);
+            LastError = "Rejected a guest: " + reason;
+            Send(p.Conn, Handshake.Encode(new DevMessage { Type = DevMsg.Reject, Reason = reason }));
+            SteamNetworkingSockets.CloseConnection(p.Conn, 0, "rejected", true);   // linger so the reject arrives
+            peers.Remove(p);
+        }
+
+        void PumpGuest(float now)
+        {
+            if (toHost == HSteamNetConnection.Invalid) return;
+            Receive((b, n) => SteamNetworkingSockets.ReceiveMessagesOnConnection(toHost, b, n), (conn, data) =>
+            {
+                var m = Handshake.Decode(data);
+                if (m == null) { dropped++; return; }
+                lastHeard = now;
+                switch (m.Type)
+                {
+                    case DevMsg.Welcome:
+                        if (Current != State.Handshaking) { dropped++; return; }
+                        sessionId = m.SessionId; myPeerId = m.PeerId; hostName = m.Info != null ? m.Info.Name : "";
+                        SetState(State.Connected); lastPing = 0;
+                        Log("Joined session " + sessionId.ToString("X8") + " as peer " + myPeerId + " (host " + hostName + ")");
+                        break;
+                    case DevMsg.Reject:
+                        LastError = "Rejected: " + m.Reason; Teardown(); SetState(State.Failed, LastError); break;
+                    case DevMsg.Pong:
+                        if (m.SessionId == sessionId) rttMs = (int)((uint)(now * 1000f) - m.Stamp); else dropped++;   // stale session: ignore
+                        break;
+                    case DevMsg.Bye:
+                        LastError = "Host closed the session: " + m.Reason; Teardown(); SetState(State.Failed, LastError); break;
+                    default: dropped++; break;
+                }
+            });
+            if (Current == State.Connecting && now - stateSince > 20f) { Teardown(); SetState(State.Failed, "Host unreachable (timed out after 20 s)"); }
+            else if (Current == State.Handshaking && now - stateSince > HandshakeTimeout) { Teardown(); SetState(State.Failed, "No answer to hello"); }
+            else if (Current == State.Connected)
+            {
+                if (now - lastPing > PingEvery) { lastPing = now; Send(toHost, Handshake.Encode(new DevMessage { Type = DevMsg.Ping, SessionId = sessionId, Stamp = (uint)(now * 1000f) })); }
+                if (now - lastHeard > SilenceTimeout) { Teardown(); SetState(State.Failed, "Host stopped answering"); }
+            }
+        }
+
+        // ---------- panel ----------
+        void OnGUI()
+        {
+            if (!show || cfgEnabled == null || !cfgEnabled.Value) return;
+            win = GUILayout.Window(0x5243, win, DrawWindow, "Co-op dev session (Gate A)", GUILayout.Width(460));
+        }
+
+        void DrawWindow(int id)
+        {
+            GUILayout.Label("State: " + Current + (IsHost && Current != State.Off ? " (host)" : Current != State.Off && Current != State.Failed ? " (guest)" : ""));
+            if (sessionId != 0) GUILayout.Label("Session " + sessionId.ToString("X8") + (IsHost ? "  ·  guests " + peers.FindAll(x => x.Welcomed).Count + "/" + MaxGuests : "  ·  peer " + myPeerId + "  ·  host " + hostName));
+            if (!IsHost && Current == State.Connected) GUILayout.Label("Round trip: " + (rttMs < 0 ? "measuring" : rttMs + " ms"));
+            GUILayout.Label("Messages in " + msgsIn + "  ·  out " + msgsOut + "  ·  dropped " + dropped);
+            if (!string.IsNullOrEmpty(LastError)) GUILayout.Label("Last: " + LastError);
+            GUILayout.Space(6);
+            bool idle = Current == State.Off || Current == State.Failed;
+            GUI.enabled = idle;
+            if (GUILayout.Button("Host  (" + (cfgBindLan.Value ? "LAN" : "this computer only") + ", port " + cfgPort.Value + ")")) Host();
+            GUILayout.BeginHorizontal();
+            addressField = GUILayout.TextField(addressField ?? "", GUILayout.Width(260));
+            if (GUILayout.Button("Connect")) Connect(addressField);
+            GUILayout.EndHorizontal();
+            GUI.enabled = !idle || Current == State.Failed;
+            if (GUILayout.Button(Current == State.Connecting || Current == State.Handshaking ? "Cancel" : Current == State.Failed ? "Clear" : "Disconnect"))
+            { if (Current == State.Failed) { Teardown(); SetState(State.Off); LastError = ""; } else Disconnect(); }
+            GUI.enabled = true;
+            if (GUILayout.Button("Copy diagnostics")) { GUIUtility.systemCopyBuffer = Diagnostics(); Log("Diagnostics copied"); }
+            GUILayout.Label("Gate A carries no gameplay: matches are unaffected.");
+            GUI.DragWindow();
+        }
+
+        public string Diagnostics()
+        {
+            var me = Me();
+            var sb = new StringBuilder();
+            sb.AppendLine("RavenM dev session diagnostics");
+            sb.AppendLine("time " + DateTime.UtcNow.ToString("u"));
+            sb.AppendLine("state " + Current + " role " + (IsHost ? "host" : "guest") + " session " + sessionId.ToString("X8") + " peer " + myPeerId);
+            sb.AppendLine("protocol " + Handshake.Protocol + " ravenm " + me.RavenMBuild + " reloaded " + (me.ReloadedVersion == "" ? "(none)" : me.ReloadedVersion) + " game " + me.GameBuild);
+            sb.AppendLine("guests " + peers.FindAll(x => x.Welcomed).Count + " rtt_ms " + rttMs + " in " + msgsIn + " out " + msgsOut + " dropped " + dropped);
+            sb.AppendLine("bind_lan " + cfgBindLan.Value + " allow_without_auth " + cfgAllowWithoutAuth.Value);
+            sb.AppendLine("last " + LastError);
+            return sb.ToString();
+        }
+    }
+}

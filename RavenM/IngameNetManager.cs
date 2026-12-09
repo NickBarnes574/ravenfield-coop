@@ -1122,6 +1122,9 @@ namespace RavenM
         private void OnConnectionStatus(SteamNetConnectionStatusChangedCallback_t pCallback)
         {
             var info = pCallback.m_info;
+            // Dev session (Gate A) connections are handled by DevSession, never by the game session.
+            if (RavenM.DevSession.DevSession.Owns(pCallback.m_hConn, info.m_hListenSocket))
+                return;
             Plugin.logger.LogInfo("OnConnectionStatus");
             // Callback while server
             // if callback isnt invaild

@@ -1,0 +1,79 @@
+// Pure tests for RavenM/DevSession/HandshakeModel.cs. Run: ./tests/run.sh
+using System;
+using RavenM.DevSession;
+
+static class HandshakeTests
+{
+    static int fails, checks;
+    static void T(bool ok, string what) { checks++; if (!ok) { fails++; Console.WriteLine("FAIL: " + what); } }
+
+    static PeerInfo Host() { return new PeerInfo { RavenMBuild = "INDEV-EA40-0-9-1-abc", ReloadedVersion = "0.68.7", GameBuild = "EA40", Name = "host" }; }
+
+    static int Main()
+    {
+        // round trips
+        var hello = new DevMessage { Type = DevMsg.Hello, Info = Host() };
+        var d = Handshake.Decode(Handshake.Encode(hello));
+        T(d != null && d.Type == DevMsg.Hello && d.Protocol == Handshake.Protocol, "hello round trip");
+        T(d != null && d.Info.RavenMBuild == "INDEV-EA40-0-9-1-abc" && d.Info.ReloadedVersion == "0.68.7" && d.Info.GameBuild == "EA40" && d.Info.Name == "host", "hello fields");
+        var w = Handshake.Decode(Handshake.Encode(new DevMessage { Type = DevMsg.Welcome, SessionId = 0xDEADBEEF, PeerId = 2, Info = Host() }));
+        T(w != null && w.SessionId == 0xDEADBEEF && w.PeerId == 2 && w.Info.Name == "host", "welcome round trip");
+        var rj = Handshake.Decode(Handshake.Encode(new DevMessage { Type = DevMsg.Reject, Reason = "Session is full" }));
+        T(rj != null && rj.Reason == "Session is full", "reject round trip");
+        var p = Handshake.Decode(Handshake.Encode(new DevMessage { Type = DevMsg.Ping, SessionId = 7, Stamp = 123456 }));
+        T(p != null && p.SessionId == 7 && p.Stamp == 123456, "ping round trip");
+        T(Handshake.Decode(Handshake.Encode(new DevMessage { Type = DevMsg.Bye, Reason = "" })).Type == DevMsg.Bye, "bye round trip");
+
+        // unicode + truncation
+        var longName = new string('é', 200);
+        var u = Handshake.Decode(Handshake.Encode(new DevMessage { Type = DevMsg.Hello, Info = new PeerInfo { Name = longName } }));
+        T(u != null, "over-long string truncated, still decodes");
+        T(u == null || System.Text.Encoding.UTF8.GetByteCount(u.Info.Name) <= Handshake.MaxString, "name bounded");
+
+        // malformed input
+        var good = Handshake.Encode(hello);
+        T(Handshake.Decode(null) == null, "null");
+        T(Handshake.Decode(new byte[0]) == null, "empty");
+        T(Handshake.Decode(new byte[] { 1, 2, 3 }) == null, "short");
+        var badMagic = (byte[])good.Clone(); badMagic[0] = (byte)'X';
+        T(Handshake.Decode(badMagic) == null, "bad magic");
+        var badType = (byte[])good.Clone(); badType[6] = 99;
+        T(Handshake.Decode(badType) == null, "unknown type");
+        var cut = new byte[good.Length - 3]; Array.Copy(good, cut, cut.Length);
+        T(Handshake.Decode(cut) == null, "truncated");
+        var extra = new byte[good.Length + 1]; Array.Copy(good, extra, good.Length);
+        T(Handshake.Decode(extra) == null, "trailing byte");
+        T(Handshake.Decode(new byte[Handshake.MaxMessage + 1]) == null, "oversized");
+        var lie = (byte[])good.Clone(); lie[7] = 250;   // first string claims 250 bytes
+        T(Handshake.Decode(lie) == null, "string length lies");
+        var rnd = new Random(42);
+        bool threw = false;
+        for (int i = 0; i < 2000; i++)
+        {
+            var b = new byte[rnd.Next(0, 80)]; rnd.NextBytes(b);
+            if (b.Length >= 4 && i % 2 == 0) { b[0] = (byte)'R'; b[1] = (byte)'V'; b[2] = (byte)'C'; b[3] = (byte)'O'; }
+            try { Handshake.Decode(b); } catch { threw = true; }
+        }
+        T(!threw, "random bytes never throw");
+
+        // host decision
+        T(Handshake.Check(d, Host(), 0, 1) == null, "matching hello accepted");
+        T(Handshake.Check(null, Host(), 0, 1) == "Malformed hello", "null hello");
+        T(Handshake.Check(new DevMessage { Type = DevMsg.Ping }, Host(), 0, 1) == "Expected hello", "wrong first message");
+        var oldProto = Handshake.Decode(Handshake.Encode(hello)); oldProto.Protocol = 0;
+        T(Handshake.Check(oldProto, Host(), 0, 1).StartsWith("Protocol 0"), "protocol mismatch");
+        T(Handshake.Check(d, Host(), 1, 1) == "Session is full", "full / duplicate connection");
+        var g1 = new DevMessage { Type = DevMsg.Hello, Protocol = Handshake.Protocol, Info = Host() }; g1.Info.GameBuild = "EA39";
+        var r1 = Handshake.Check(g1, Host(), 0, 1);
+        T(r1 != null && r1.Contains("game EA39 vs host EA40"), "game build mismatch: " + r1);
+        var g2 = new DevMessage { Type = DevMsg.Hello, Protocol = Handshake.Protocol, Info = Host() }; g2.Info.RavenMBuild = "other";
+        T(Handshake.Check(g2, Host(), 0, 1).Contains("RavenM build other"), "RavenM build mismatch");
+        var g3 = new DevMessage { Type = DevMsg.Hello, Protocol = Handshake.Protocol, Info = Host() }; g3.Info.ReloadedVersion = "";
+        T(Handshake.Check(g3, Host(), 0, 1).Contains("Reloaded (none) vs host 0.68.7"), "Reloaded missing");
+        var g4 = new DevMessage { Type = DevMsg.Hello, Protocol = Handshake.Protocol, Info = Host() }; g4.Info.Name = "someone else";
+        T(Handshake.Check(g4, Host(), 0, 1) == null, "name is not part of compatibility");
+
+        Console.WriteLine("Handshake: " + (checks - fails) + "/" + checks + " passed");
+        return fails == 0 ? 0 : 1;
+    }
+}

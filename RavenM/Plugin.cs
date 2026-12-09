@@ -272,6 +272,7 @@ namespace RavenM
                 var netObject = new GameObject();
                 coreComponentInstances.Add(netObject);
                 netObject.AddComponent<IngameNetManager>();
+                RavenM.DevSession.DevSession.Init(netObject, Config);   // Milestone 02 Gate A harness, off by default
                 DontDestroyOnLoad(netObject);
 
                 var discordObject = new GameObject();
