@@ -39,8 +39,11 @@ namespace RavenM { internal static class MyPluginInfo {
     public const string PLUGIN_GUID = "RavenM"; public const string PLUGIN_NAME = "RavenM"; public const string PLUGIN_VERSION = "$VERSION"; } }
 EOF
 
-M=/usr/lib/mono/4.5
-REFS="-r:$M/mscorlib.dll -r:$M/System.dll -r:$M/System.Core.dll -r:$M/Facades/netstandard.dll \
+M=/usr/lib/mono/4.5; NS="$M/Facades/netstandard.dll"
+# With GAME_MANAGED, compile against the game's own (Unity) class libraries too: system mono's 4.5 mscorlib
+# places some types (e.g. Stack<T>) differently, which made LobbySystem fail to load in game (9 Dec).
+if [ -n "$GAME_MANAGED" ]; then M="$GAME_MANAGED"; NS="$M/netstandard.dll"; fi
+REFS="-r:$M/mscorlib.dll -r:$M/System.dll -r:$M/System.Core.dll -r:$NS \
       -r:$M/System.IO.Compression.dll -r:$M/System.Net.Http.dll -r:$M/System.Xml.dll \
       -r:$BEP/BepInEx.dll -r:$BEP/0Harmony.dll"
 for f in $(find "$TOOLS"/ravenfield.* "$TOOLS"/unityengine.* -name '*.dll' ! -name netstandard.dll); do REFS="$REFS -r:$f"; done
@@ -50,7 +53,7 @@ RES=""
 for r in marker.png marker_left.png marker_right.png mic.png kickanimcontroller UIBundle; do
     RES="$RES -resource:assets/$r,RavenM.assets.$r"
 done
-mono "$TOOLS/microsoft.net.compilers.4.2.0/tools/csc.exe" -nologo -langversion:latest -unsafe -optimize \
+mono "$TOOLS/microsoft.net.compilers.4.2.0/tools/csc.exe" -noconfig -nologo -langversion:latest -unsafe -optimize \
     -target:library -nostdlib -nowarn:CS0618,CS0414,CS0169,CS0649 -out:"$OUT/RavenM.dll" \
     $REFS $RES $(find . -name '*.cs') "$OUT/MyPluginInfo.cs"
 echo "Built $OUT/RavenM.dll (v$VERSION). Install: copy it to <game>/BepInEx/plugins/"
