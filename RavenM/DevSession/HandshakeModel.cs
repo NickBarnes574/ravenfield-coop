@@ -126,5 +126,25 @@ namespace RavenM.DevSession
         }
 
         static string Show(string s) { return string.IsNullOrEmpty(s) ? "(none)" : s; }
+
+        // ---------- connection end reasons ----------
+        // Steam carries an app end reason (1000-1999) and a debug string in its own close packet, which arrives
+        // even when a goodbye message queued just before the close is lost (Gate A test 4: closing the listen
+        // socket dropped the host's Bye, so the guest only saw "Connection dropped").
+        public const int EndHostClosed = 1001, EndGuestLeft = 1002, EndRejected = 1003, EndTimeout = 1004;
+
+        // What the guest shows when its connection to the host ends. connecting = no transport link yet.
+        public static string DescribeEnd(int reason, string debug, bool connecting)
+        {
+            string d = string.IsNullOrEmpty(debug) ? "" : debug;
+            switch (reason)
+            {
+                case EndHostClosed: return d.StartsWith("Host closed") ? d : "Host closed the session";
+                case EndRejected: return d.StartsWith("Rejected") ? d : "Rejected by host";
+                case EndTimeout: return "Host timed you out";
+            }
+            if (connecting) return "Host unreachable (" + reason + ")";
+            return "Connection lost: " + (d == "" ? "reason " + reason : d);
+        }
     }
 }

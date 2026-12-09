@@ -73,6 +73,16 @@ static class HandshakeTests
         var g4 = new DevMessage { Type = DevMsg.Hello, Protocol = Handshake.Protocol, Info = Host() }; g4.Info.Name = "someone else";
         T(Handshake.Check(g4, Host(), 0, 1) == null, "name is not part of compatibility");
 
+        // connection end reasons (Gate A test 4/8 fix)
+        T(Handshake.DescribeEnd(Handshake.EndHostClosed, "Host closed the session: Disconnected", false) == "Host closed the session: Disconnected", "host close keeps reason");
+        T(Handshake.DescribeEnd(Handshake.EndHostClosed, "", false) == "Host closed the session", "host close without text");
+        T(Handshake.DescribeEnd(Handshake.EndHostClosed, "Host closed the session: Game closed", false).EndsWith("Game closed"), "host quit");
+        T(Handshake.DescribeEnd(Handshake.EndRejected, "Rejected: Session is full", false) == "Rejected: Session is full", "reject via close reason");
+        T(Handshake.DescribeEnd(Handshake.EndTimeout, "timeout", false) == "Host timed you out", "host timeout");
+        T(Handshake.DescribeEnd(5003, "", true) == "Host unreachable (5003)", "unreachable while connecting");
+        T(Handshake.DescribeEnd(4000, "Connection dropped", false) == "Connection lost: Connection dropped", "transport loss");
+        T(Handshake.DescribeEnd(4000, null, false) == "Connection lost: reason 4000", "loss without text");
+
         Console.WriteLine("Handshake: " + (checks - fails) + "/" + checks + " passed");
         return fails == 0 ? 0 : 1;
     }

@@ -32,7 +32,7 @@ namespace RavenM.DevSession
         HSteamListenSocket listen = HSteamListenSocket.Invalid;
         HSteamNetPollGroup poll = HSteamNetPollGroup.Invalid;
         HSteamNetConnection toHost = HSteamNetConnection.Invalid;          // guest side
-        class Peer { public HSteamNetConnection Conn; public bool Welcomed; public float Since; public byte Id; public string Name = ""; public float LastHeard; }
+        class Peer { public HSteamNetConnection Conn; public bool Welcomed; public float Since; public byte Id; public string Name = ""; public float LastHeard, LastPing; public int RttMs = -1; }
         readonly List<Peer> peers = new List<Peer>();                    // host side
         Callback<SteamNetConnectionStatusChangedCallback_t> statusCb;
 
@@ -151,9 +151,14 @@ namespace RavenM.DevSession
         public void Disconnect(string reason = "Disconnected")
         {
             if (Current == State.Off) return;
+            // Gate A test 4: closing the listen socket dropped the queued Bye, so the guest only saw "Connection
+            // dropped". The reason now rides in Steam's own close packet (end reason + debug text) as well.
             var bye = Handshake.Encode(new DevMessage { Type = DevMsg.Bye, Reason = reason });
-            if (IsHost) foreach (var p in peers) Send(p.Conn, bye);
-            else if (toHost != HSteamNetConnection.Invalid) Send(toHost, bye);
+            if (IsHost)
+                foreach (var p in peers) { Send(p.Conn, bye); SteamNetworkingSockets.CloseConnection(p.Conn, Handshake.EndHostClosed, "Host closed the session: " + reason, false); }
+            else if (toHost != HSteamNetConnection.Invalid)
+            { Send(toHost, bye); SteamNetworkingSockets.CloseConnection(toHost, Handshake.EndGuestLeft, "Guest left: " + reason, false); toHost = HSteamNetConnection.Invalid; }
+            peers.Clear();
             Teardown();
             SetState(State.Off, Current == State.Failed ? LastError : "");
             Log("Disconnected: " + reason);
@@ -206,9 +211,10 @@ namespace RavenM.DevSession
                 }
                 else if (st == ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_ClosedByPeer || st == ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_ProblemDetectedLocally)
                 {
-                    string why = Current == State.Connecting ? "Host unreachable (" + cb.m_info.m_eEndReason + ")" : "Connection lost: " + cb.m_info.m_szEndDebug;
+                    string why = Handshake.DescribeEnd((int)cb.m_info.m_eEndReason, cb.m_info.m_szEndDebug, Current == State.Connecting);
                     Teardown();
                     SetState(State.Failed, LastError.StartsWith("Rejected") || LastError.StartsWith("Host closed") ? LastError : why);
+                    if (!LastError.StartsWith("Rejected") && !LastError.StartsWith("Host closed")) LastError = why;
                 }
             }
         }
@@ -278,6 +284,7 @@ namespace RavenM.DevSession
                     return;
                 }
                 if (m.Type == DevMsg.Ping) Send(conn, Handshake.Encode(new DevMessage { Type = DevMsg.Pong, SessionId = m.SessionId, Stamp = m.Stamp }));
+                else if (m.Type == DevMsg.Pong) { if (m.SessionId == sessionId) p.RttMs = (int)((uint)(now * 1000f) - m.Stamp); else dropped++; }
                 else if (m.Type == DevMsg.Bye) { Log("Guest said bye: " + m.Reason); SteamNetworkingSockets.CloseConnection(conn, 0, "bye", false); peers.Remove(p); }
                 else dropped++;
             });
@@ -285,7 +292,8 @@ namespace RavenM.DevSession
             {
                 var p = peers[i];
                 if (!p.Welcomed && now - p.Since > HandshakeTimeout) Reject(p, "No hello within " + HandshakeTimeout + " s");
-                else if (p.Welcomed && now - p.LastHeard > SilenceTimeout) { Log("Guest " + p.Name + " timed out"); SteamNetworkingSockets.CloseConnection(p.Conn, 0, "timeout", false); peers.RemoveAt(i); }
+                else if (p.Welcomed && now - p.LastHeard > SilenceTimeout) { Log("Guest " + p.Name + " timed out"); SteamNetworkingSockets.CloseConnection(p.Conn, Handshake.EndTimeout, "timeout", false); peers.RemoveAt(i); }
+                else if (p.Welcomed && now - p.LastPing > PingEvery) { p.LastPing = now; Send(p.Conn, Handshake.Encode(new DevMessage { Type = DevMsg.Ping, SessionId = sessionId, Stamp = (uint)(now * 1000f) })); }
             }
             if (Current == State.Connected && !peers.Exists(x => x.Welcomed)) SetState(State.Hosting);
         }
@@ -295,7 +303,7 @@ namespace RavenM.DevSession
             Log("Rejected a guest: " + reason);
             LastError = "Rejected a guest: " + reason;
             Send(p.Conn, Handshake.Encode(new DevMessage { Type = DevMsg.Reject, Reason = reason }));
-            SteamNetworkingSockets.CloseConnection(p.Conn, 0, "rejected", true);   // linger so the reject arrives
+            SteamNetworkingSockets.CloseConnection(p.Conn, Handshake.EndRejected, "Rejected: " + reason, true);   // linger so the reject arrives; the close reason repeats it
             peers.Remove(p);
         }
 
@@ -320,6 +328,8 @@ namespace RavenM.DevSession
                     case DevMsg.Pong:
                         if (m.SessionId == sessionId) rttMs = (int)((uint)(now * 1000f) - m.Stamp); else dropped++;   // stale session: ignore
                         break;
+                    case DevMsg.Ping:
+                        Send(toHost, Handshake.Encode(new DevMessage { Type = DevMsg.Pong, SessionId = m.SessionId, Stamp = m.Stamp })); break;
                     case DevMsg.Bye:
                         LastError = "Host closed the session: " + m.Reason; Teardown(); SetState(State.Failed, LastError); break;
                     default: dropped++; break;
@@ -345,7 +355,7 @@ namespace RavenM.DevSession
         {
             GUILayout.Label("State: " + Current + (IsHost && Current != State.Off ? " (host)" : Current != State.Off && Current != State.Failed ? " (guest)" : ""));
             if (sessionId != 0) GUILayout.Label("Session " + sessionId.ToString("X8") + (IsHost ? "  ·  guests " + peers.FindAll(x => x.Welcomed).Count + "/" + MaxGuests : "  ·  peer " + myPeerId + "  ·  host " + hostName));
-            if (!IsHost && Current == State.Connected) GUILayout.Label("Round trip: " + (rttMs < 0 ? "measuring" : rttMs + " ms"));
+            if (Current == State.Connected) GUILayout.Label("Round trip: " + RttText() + "  ·  Steam ping " + SteamPing() + " ms");
             GUILayout.Label("Messages in " + msgsIn + "  ·  out " + msgsOut + "  ·  dropped " + dropped);
             if (!string.IsNullOrEmpty(LastError)) GUILayout.Label("Last: " + LastError);
             GUILayout.Space(6);
@@ -365,6 +375,22 @@ namespace RavenM.DevSession
             GUI.DragWindow();
         }
 
+        // Our round trip is measured in game frames (both copies read messages once per frame), so on one machine it
+        // shows frame time, not network time. Steam's own ping is the transport's view for comparison.
+        int Rtt() { if (!IsHost) return rttMs; var p = peers.Find(x => x.Welcomed); return p != null ? p.RttMs : -1; }
+        string RttText() { int r = Rtt(); return r < 0 ? "measuring" : r + " ms"; }
+        int SteamPing()
+        {
+            var c = IsHost ? (peers.Exists(x => x.Welcomed) ? peers.Find(x => x.Welcomed).Conn : HSteamNetConnection.Invalid) : toHost;
+            if (c == HSteamNetConnection.Invalid) return -1;
+            try
+            {
+                var st = new SteamNetConnectionRealTimeStatus_t(); var lanes = new SteamNetConnectionRealTimeLaneStatus_t();
+                return SteamNetworkingSockets.GetConnectionRealTimeStatus(c, ref st, 0, ref lanes) == EResult.k_EResultOK ? st.m_nPing : -1;
+            }
+            catch { return -1; }
+        }
+
         public string Diagnostics()
         {
             var me = Me();
@@ -373,7 +399,7 @@ namespace RavenM.DevSession
             sb.AppendLine("time " + DateTime.UtcNow.ToString("u"));
             sb.AppendLine("state " + Current + " role " + (IsHost ? "host" : "guest") + " session " + sessionId.ToString("X8") + " peer " + myPeerId);
             sb.AppendLine("protocol " + Handshake.Protocol + " ravenm " + me.RavenMBuild + " reloaded " + (me.ReloadedVersion == "" ? "(none)" : me.ReloadedVersion) + " game " + me.GameBuild);
-            sb.AppendLine("guests " + peers.FindAll(x => x.Welcomed).Count + " rtt_ms " + rttMs + " in " + msgsIn + " out " + msgsOut + " dropped " + dropped);
+            sb.AppendLine("guests " + peers.FindAll(x => x.Welcomed).Count + " rtt_ms " + Rtt() + " steam_ping_ms " + SteamPing() + " in " + msgsIn + " out " + msgsOut + " dropped " + dropped);
             sb.AppendLine("bind_lan " + cfgBindLan.Value + " allow_without_auth " + cfgAllowWithoutAuth.Value);
             sb.AppendLine("last " + LastError);
             return sb.ToString();
