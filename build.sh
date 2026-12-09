@@ -24,6 +24,14 @@ fetch ravenfield.thirdpartylibs 0.32.1
 fetch unityengine.modules 2021.3.33   # 2020.3.48 is only on nuget.bepinex.dev; module API is the same for our use
 fetch microsoft.net.compilers 4.2.0   # Roslyn csc.exe, runs under mono
 
+# GAME_MANAGED=<game>/ravenfield_Data/Managed builds against the player's actual game build (recommended:
+# the nuget game libs are EA40 and may differ). Only the three game assemblies are swapped in.
+if [ -n "$GAME_MANAGED" ]; then
+    for f in Assembly-CSharp.dll; do cp -f "$GAME_MANAGED/$f" "$TOOLS/ravenfield.gamelibs.0.40.1/lib/$f"; done
+    for f in Assembly-CSharp-firstpass.dll com.rlabrecque.steamworks.net.dll; do cp -f "$GAME_MANAGED/$f" "$TOOLS/ravenfield.thirdpartylibs.0.32.1/lib/$f"; done
+    chmod u+w "$TOOLS"/ravenfield.*/lib/*.dll
+fi
+
 [ -f "$BEP/BepInEx.dll" ] || { echo "BepInEx core not found at $BEP (pass it as the first argument)"; exit 1; }
 
 cat > "$OUT/MyPluginInfo.cs" <<EOF
