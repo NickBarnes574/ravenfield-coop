@@ -83,6 +83,46 @@ static class HandshakeTests
         T(Handshake.DescribeEnd(4000, "Connection dropped", false) == "Connection lost: Connection dropped", "transport loss");
         T(Handshake.DescribeEnd(4000, null, false) == "Connection lost: reason 4000", "loss without text");
 
+        // Gate B lobby messages
+        var ld = Handshake.Decode(Handshake.Encode(new DevMessage { Type = DevMsg.LobbyData, Key = "map", Value = "Island" }));
+        T(ld != null && ld.Type == DevMsg.LobbyData && ld.Key == "map" && ld.Value == "Island", "lobby data round trip");
+        var big = new string('w', Handshake.MaxValue);
+        var bd = Handshake.Decode(Handshake.Encode(new DevMessage { Type = DevMsg.MemberData, Key = "0weapons", Value = big }));
+        T(bd != null && bd.Value.Length == Handshake.MaxValue, "8 KB value (Steam's lobby limit) round trips");
+        var over = Handshake.Decode(Handshake.Encode(new DevMessage { Type = DevMsg.LobbyData, Key = "k", Value = big + "xyz" }));
+        T(over != null && over.Value.Length == Handshake.MaxValue, "over-long value truncated");
+        var lo = Handshake.Decode(Handshake.Encode(new DevMessage { Type = DevMsg.LobbyOpen, SessionId = 42 }));
+        T(lo != null && lo.Type == DevMsg.LobbyOpen && lo.SessionId == 42, "lobby open round trip");
+        T(Handshake.Decode(Handshake.Encode(new DevMessage { Type = DevMsg.LobbyClose, SessionId = 42 })).Type == DevMsg.LobbyClose, "lobby close round trip");
+        var bad = Handshake.Encode(new DevMessage { Type = DevMsg.LobbyData, Key = "k", Value = "v" });
+        bad[bad.Length - 3] = 0xFF;   // value length says 255+ bytes but only 1 follows
+        T(Handshake.Decode(bad) == null, "lying value length is malformed");
+        var t11 = Handshake.Encode(new DevMessage { Type = DevMsg.Bye }); t11[6] = 11;
+        T(Handshake.Decode(t11) == null, "unknown type 11");
+
+        // Gate B lobby store (one account: both copies share a real SteamID)
+        const ulong me = 76561198162024667UL;
+        var h = new DevLobbyStore(); h.Reset(true, me);
+        var g = new DevLobbyStore(); g.Reset(false, me);
+        T(h.OtherId != me && g.OtherId != me && h.OtherId == DevLobbyStore.OtherOf(me), "other copy gets a distinct id");
+        T(h.Owner == me && g.Owner == g.OtherId, "owner: host is itself, guest sees the other id");
+        T(h.MemberCount == 1 && h.MemberAt(0) == me && h.MemberAt(1) == 0, "host alone");
+        h.OtherJoined("guest"); g.OtherJoined("host");
+        T(h.MemberCount == 2 && h.MemberAt(0) == me && h.MemberAt(1) == h.OtherId, "host lists itself first");
+        T(g.MemberAt(0) == g.OtherId && g.MemberAt(1) == me, "guest lists the host first");
+        T(h.SetLocal("map", "Island") && !h.SetLocal("map", "Island") && h.SetLocal("map", "Dunes"), "host sends only changes");
+        T(!g.SetLocal("map", "x") && g.Get("map") == "", "guest cannot write lobby data");
+        g.ReceiveLobby("map", "Dunes"); g.ReceiveLobby("owner", me.ToString());
+        T(g.Get("map") == "Dunes" && g.Get("owner") == g.OtherId.ToString(), "guest owner rewritten to the other id");
+        T(g.Get("missing") == "" && g.Get(null) == "", "missing key is empty like Steam");
+        T(g.SetSelf("loaded", "yes") && !g.SetSelf("loaded", "yes"), "member data sent only on change");
+        h.ReceiveMember("loaded", "yes");
+        T(h.GetMember(h.OtherId, "loaded") == "yes" && h.GetMember(me, "loaded") == "", "host reads guest member data by the other id");
+        T(g.GetMember(me, "loaded") == "yes", "guest reads its own data by its real id");
+        h.OtherLeft();
+        T(h.MemberCount == 1 && h.GetMember(h.OtherId, "loaded") == "", "leaving clears the other member");
+        T(h.GetMember(12345, "loaded") == "", "unknown member is empty");
+
         Console.WriteLine("Handshake: " + (checks - fails) + "/" + checks + " passed");
         return fails == 0 ? 0 : 1;
     }

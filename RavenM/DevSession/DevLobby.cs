@@ -1,0 +1,251 @@
+// Gate B (Milestone 02, NET-03): RavenM's lobby flow over the IP dev session, with no Steam lobby.
+// RavenM keeps all match setup in Steam lobby data (LobbySystem). While the dev lobby is open, the SteamMatchmaking
+// calls RavenM makes for OUR fake lobby id are answered from DevLobbyStore and synced over the dev session; any other
+// lobby id goes to Steam as usual. The match traffic itself is RavenM's own (IngameNetManager), except that the guest
+// reaches the host by IP (port + 1) instead of Steam P2P. Off unless [DevSession] Enabled and the host opens it.
+using System;
+using System.Reflection;
+using HarmonyLib;
+using Steamworks;
+using UnityEngine;
+
+namespace RavenM.DevSession
+{
+    public static class DevLobby
+    {
+        // A lobby-type SteamID that Steam never hands out to us (instance bits set to "dev"); only compared, never sent.
+        public static readonly CSteamID LobbyId = new CSteamID(0x01860000000DE70FUL);
+        public static readonly DevLobbyStore Store = new DevLobbyStore();
+        public static bool Active;
+        static bool leaving;
+        static HSteamListenSocket gameSocket = HSteamListenSocket.Invalid;
+
+        public static bool Is(CSteamID lobby) { return Active && lobby == LobbyId; }
+
+        static void Log(string s) { Plugin.logger.LogInfo("[DevLobby] " + s); }
+
+        // ---------- open / close ----------
+        public static void OpenAsHost()
+        {
+            if (Active) return;
+            Store.Reset(true, SteamUser.GetSteamID().m_SteamID);
+            if (DevSession.instance != null && DevSession.instance.GuestName != null) Store.OtherJoined(DevSession.instance.GuestName);
+            Enter(true);
+            DevSession.instance.SendToOthers(new DevMessage { Type = DevMsg.LobbyOpen, SessionId = DevSession.instance.SessionId });
+        }
+
+        // Guest: the host's lobby data arrived first (reliable, in order), then this.
+        public static void OpenAsGuest(string hostName)
+        {
+            if (Active) return;
+            Store.Reset(false, SteamUser.GetSteamID().m_SteamID);
+            Store.OtherJoined(hostName);
+            foreach (var kv in pending) Store.ReceiveLobby(kv.Key, kv.Value);
+            foreach (var kv in pendingMember) Store.ReceiveMember(kv.Key, kv.Value);
+            pending.Clear(); pendingMember.Clear();
+            Enter(false);
+        }
+
+        // The guest gets the host's data before LobbyOpen; it is applied once the guest's store is reset for the lobby.
+        static readonly System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, string>> pending =
+            new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, string>>();
+        static readonly System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, string>> pendingMember =
+            new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, string>>();
+
+        static void Enter(bool host)
+        {
+            var ls = LobbySystem.instance;
+            ls.InLobby = true;
+            ls.IsLobbyOwner = host;
+            Active = true;
+            // RavenM's own lobby entry (OnLobbyEnter): host writes owner/build/mods/started; guest reads them, checks
+            // mods and reloads content with the host's mod set, then marks itself loaded.
+            var enter = new LobbyEnter_t { m_ulSteamIDLobby = LobbyId.m_SteamID, m_EChatRoomEnterResponse = (uint)EChatRoomEnterResponse.k_EChatRoomEnterResponseSuccess };
+            typeof(LobbySystem).GetMethod("OnLobbyEnter", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(ls, new object[] { enter });
+            Log((host ? "Opened" : "Joined") + " the dev match lobby; shim " + (SteamMatchmaking.GetNumLobbyMembers(LobbyId) == Store.MemberCount ? "OK" : "NOT ACTIVE (calls go to Steam)"));
+        }
+
+        // Host closes it, the guest hears LobbyClose, or the dev session ends.
+        public static void Close(bool tellOthers)
+        {
+            if (!Active) return;
+            if (tellOthers && DevSession.instance != null) DevSession.instance.SendToOthers(new DevMessage { Type = DevMsg.LobbyClose, SessionId = DevSession.instance.SessionId });
+            leaving = true;
+            try { SteamMatchmaking.LeaveLobby(LobbyId); }   // runs RavenM's leave cleanup (OnLobbyLeavePatch); our prefix skips Steam
+            finally { leaving = false; }
+            Active = false;
+            pending.Clear(); pendingMember.Clear();
+            CloseGameSocket();
+            Log("Closed the dev match lobby");
+        }
+
+        // ---------- dev session traffic ----------
+        public static void OnGuestWelcomed(string name)
+        {
+            Store.OtherJoined(name);
+            if (!Active) return;
+            foreach (var kv in Store.All) DevSession.instance.SendToOthers(new DevMessage { Type = DevMsg.LobbyData, Key = kv.Key, Value = kv.Value });
+            foreach (var kv in Store.SelfAll) DevSession.instance.SendToOthers(new DevMessage { Type = DevMsg.MemberData, Key = kv.Key, Value = kv.Value });
+            DevSession.instance.SendToOthers(new DevMessage { Type = DevMsg.LobbyOpen, SessionId = DevSession.instance.SessionId });
+        }
+
+        public static void OnGuestLeft() { Store.OtherLeft(); }
+
+        public static void Receive(DevMessage m, bool fromHost, string hostName)
+        {
+            switch (m.Type)
+            {
+                case DevMsg.LobbyData:
+                    if (!fromHost) return;
+                    if (Active) Store.ReceiveLobby(m.Key, m.Value);
+                    else pending.Add(new System.Collections.Generic.KeyValuePair<string, string>(m.Key, m.Value));
+                    break;
+                case DevMsg.MemberData:
+                    if (Active) Store.ReceiveMember(m.Key, m.Value);
+                    else if (fromHost) pendingMember.Add(new System.Collections.Generic.KeyValuePair<string, string>(m.Key, m.Value));
+                    break;
+                case DevMsg.LobbyOpen:
+                    if (fromHost) OpenAsGuest(hostName);
+                    break;
+                case DevMsg.LobbyClose:
+                    if (fromHost) Close(false);
+                    break;
+            }
+        }
+
+        // ---------- match connection by IP ----------
+        public static void OpenGameSocket()
+        {
+            CloseGameSocket();
+            var s = DevSession.instance;
+            var addr = new SteamNetworkingIPAddr();
+            addr.Clear();
+            ushort port = (ushort)(s.Port + 1);
+            if (!s.BindLan) addr.SetIPv4(0x7F000001, port); else addr.m_port = port;
+            gameSocket = SteamNetworkingSockets.CreateListenSocketIP(ref addr, 0, null);
+            Log(gameSocket == HSteamListenSocket.Invalid ? "Could not listen for the match on port " + port : "Match listens on port " + port);
+        }
+
+        public static void CloseGameSocket()
+        {
+            if (gameSocket != HSteamListenSocket.Invalid) SteamNetworkingSockets.CloseListenSocket(gameSocket);
+            gameSocket = HSteamListenSocket.Invalid;
+        }
+
+        // IngameNetManager.OnConnectionStatus: a connection on our match socket is the dev guest (the dev session
+        // already checked its build), so the Steam lobby membership check does not apply.
+        public static bool IsGameSocket(HSteamListenSocket sock) { return Active && sock != HSteamListenSocket.Invalid && sock == gameSocket; }
+
+        public static HSteamNetConnection ConnectGame()
+        {
+            var addr = new SteamNetworkingIPAddr();
+            if (!addr.ParseString(DevSession.instance.HostAddress)) { Log("Bad host address " + DevSession.instance.HostAddress); return HSteamNetConnection.Invalid; }
+            if (addr.m_port == 0) addr.m_port = (ushort)DevSession.instance.Port;
+            addr.m_port = (ushort)(addr.m_port + 1);
+            var timeout = new SteamNetworkingConfigValue_t
+            {
+                m_eValue = ESteamNetworkingConfigValue.k_ESteamNetworkingConfig_TimeoutInitial,
+                m_eDataType = ESteamNetworkingConfigDataType.k_ESteamNetworkingConfig_Int32,
+                m_val = new SteamNetworkingConfigValue_t.OptionValue { m_int32 = 2 * 60 * 1000 },
+            };
+            var c = SteamNetworkingSockets.ConnectByIPAddress(ref addr, 1, new[] { timeout });
+            Log("Match connection to port " + addr.m_port + (c == HSteamNetConnection.Invalid ? " refused locally" : " started"));
+            return c;
+        }
+
+        // ---------- SteamMatchmaking shim (only for LobbyId while Active) ----------
+        [HarmonyPatch(typeof(SteamMatchmaking), nameof(SteamMatchmaking.GetLobbyData))]
+        static class GetData { static bool Prefix(CSteamID steamIDLobby, string pchKey, ref string __result) { if (!Is(steamIDLobby)) return true; __result = Store.Get(pchKey); return false; } }
+
+        [HarmonyPatch(typeof(SteamMatchmaking), nameof(SteamMatchmaking.GetLobbyDataCount))]
+        static class GetCount { static bool Prefix(CSteamID steamIDLobby, ref int __result) { if (!Is(steamIDLobby)) return true; __result = Store.Count; return false; } }
+
+        [HarmonyPatch(typeof(SteamMatchmaking), nameof(SteamMatchmaking.SetLobbyData))]
+        static class SetData
+        {
+            static bool Prefix(CSteamID steamIDLobby, string pchKey, string pchValue, ref bool __result)
+            {
+                if (!Is(steamIDLobby)) return true;
+                __result = Store.IsHost;
+                if (Store.SetLocal(pchKey, pchValue) && DevSession.instance != null)
+                    DevSession.instance.SendToOthers(new DevMessage { Type = DevMsg.LobbyData, Key = pchKey, Value = pchValue ?? "" });
+                return false;
+            }
+        }
+
+        [HarmonyPatch(typeof(SteamMatchmaking), nameof(SteamMatchmaking.GetLobbyMemberData))]
+        static class GetMember { static bool Prefix(CSteamID steamIDLobby, CSteamID steamIDUser, string pchKey, ref string __result) { if (!Is(steamIDLobby)) return true; __result = Store.GetMember(steamIDUser.m_SteamID, pchKey); return false; } }
+
+        [HarmonyPatch(typeof(SteamMatchmaking), nameof(SteamMatchmaking.SetLobbyMemberData))]
+        static class SetMember
+        {
+            static bool Prefix(CSteamID steamIDLobby, string pchKey, string pchValue)
+            {
+                if (!Is(steamIDLobby)) return true;
+                if (Store.SetSelf(pchKey, pchValue) && DevSession.instance != null)
+                    DevSession.instance.SendToOthers(new DevMessage { Type = DevMsg.MemberData, Key = pchKey, Value = pchValue ?? "" });
+                return false;
+            }
+        }
+
+        [HarmonyPatch(typeof(SteamMatchmaking), nameof(SteamMatchmaking.GetNumLobbyMembers))]
+        static class NumMembers { static bool Prefix(CSteamID steamIDLobby, ref int __result) { if (!Is(steamIDLobby)) return true; __result = Store.MemberCount; return false; } }
+
+        [HarmonyPatch(typeof(SteamMatchmaking), nameof(SteamMatchmaking.GetLobbyMemberByIndex))]
+        static class MemberAt { static bool Prefix(CSteamID steamIDLobby, int iMember, ref CSteamID __result) { if (!Is(steamIDLobby)) return true; __result = new CSteamID(Store.MemberAt(iMember)); return false; } }
+
+        [HarmonyPatch(typeof(SteamMatchmaking), nameof(SteamMatchmaking.GetLobbyMemberLimit))]
+        static class Limit { static bool Prefix(CSteamID steamIDLobby, ref int __result) { if (!Is(steamIDLobby)) return true; __result = 2; return false; } }
+
+        [HarmonyPatch(typeof(SteamMatchmaking), nameof(SteamMatchmaking.GetLobbyOwner))]
+        static class Owner { static bool Prefix(CSteamID steamIDLobby, ref CSteamID __result) { if (!Is(steamIDLobby)) return true; __result = new CSteamID(Store.Owner); return false; } }
+
+        [HarmonyPatch(typeof(SteamMatchmaking), nameof(SteamMatchmaking.SendLobbyChatMsg))]
+        static class Chat { static bool Prefix(CSteamID steamIDLobby, ref bool __result) { if (!Is(steamIDLobby)) return true; __result = true; return false; } }   // menu chat is not carried in Gate B
+
+        [HarmonyPatch(typeof(SteamMatchmaking), nameof(SteamMatchmaking.RequestLobbyData))]
+        static class Request { static bool Prefix(CSteamID steamIDLobby, ref bool __result) { if (!Is(steamIDLobby)) return true; __result = true; return false; } }
+
+        // RavenM's Leave button calls LeaveLobby: close the dev lobby for both copies. Our own Close() calls it too
+        // (leaving = true) so RavenM's OnLobbyLeavePatch postfix resets its lobby state.
+        [HarmonyPatch(typeof(SteamMatchmaking), nameof(SteamMatchmaking.LeaveLobby))]
+        static class Leave
+        {
+            static bool Prefix(CSteamID steamIDLobby)
+            {
+                if (!Is(steamIDLobby)) return true;
+                if (!leaving) { if (Store.IsHost) Close(true); else { Close(false); DevSession.instance.Disconnect("Left the match lobby"); } }
+                return false;
+            }
+        }
+
+        [HarmonyPatch(typeof(SteamFriends), nameof(SteamFriends.GetFriendPersonaName))]
+        static class Name
+        {
+            static bool Prefix(CSteamID steamIDFriend, ref string __result)
+            {
+                if (!Active || steamIDFriend.m_SteamID != Store.OtherId) return true;
+                __result = (string.IsNullOrEmpty(Store.OtherName) ? (Store.IsHost ? "guest" : "host") : Store.OtherName) + (Store.IsHost ? " (guest)" : " (host)");
+                return false;
+            }
+        }
+
+        // ---------- match connection hooks ----------
+        [HarmonyPatch(typeof(IngameNetManager), nameof(IngameNetManager.OpenRelay))]
+        static class Relay { static void Postfix() { if (Active && Store.IsHost) OpenGameSocket(); } }
+
+        [HarmonyPatch(typeof(IngameNetManager), "ConnectP2P")]
+        static class GuestConnect
+        {
+            static bool Prefix(IngameNetManager __instance)
+            {
+                if (!Active || Store.IsHost) return true;
+                __instance.C2SConnection = ConnectGame();
+                return false;
+            }
+        }
+
+        [HarmonyPatch(typeof(GameManager), nameof(GameManager.ReturnToMenu))]
+        static class BackToMenu { static void Postfix() { CloseGameSocket(); } }
+    }
+}

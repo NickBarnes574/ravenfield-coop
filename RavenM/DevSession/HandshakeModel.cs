@@ -9,7 +9,9 @@ using System.Text;
 
 namespace RavenM.DevSession
 {
-    public enum DevMsg : byte { Hello = 1, Welcome = 2, Reject = 3, Ping = 4, Pong = 5, Bye = 6 }
+    // 7-10 (Gate B): the dev match lobby. LobbyData = a lobby key (host -> guest), MemberData = the sender's own member
+    // key, LobbyOpen / LobbyClose = the host opened or closed the match lobby. Only accepted after the welcome.
+    public enum DevMsg : byte { Hello = 1, Welcome = 2, Reject = 3, Ping = 4, Pong = 5, Bye = 6, LobbyData = 7, MemberData = 8, LobbyOpen = 9, LobbyClose = 10 }
 
     // What a peer says about itself. Every field must match the host for the join to be accepted.
     public class PeerInfo
@@ -29,12 +31,14 @@ namespace RavenM.DevSession
         public byte PeerId;                 // Welcome
         public string Reason = "";          // Reject, Bye
         public uint Stamp;                  // Ping/Pong: sender's ms clock
+        public string Key = "";             // LobbyData, MemberData (at most MaxString bytes)
+        public string Value = "";           // LobbyData, MemberData (at most MaxValue bytes, Steam's own lobby value limit)
     }
 
     public static class Handshake
     {
-        public const ushort Protocol = 1;
-        public const int MaxMessage = 512, MaxString = 96;
+        public const ushort Protocol = 2;    // 2 = Gate B lobby messages
+        public const int MaxString = 96, MaxValue = 8192, MaxMessage = 8448;
         static readonly byte[] Magic = { (byte)'R', (byte)'V', (byte)'C', (byte)'O' };
 
         // ---------- encode ----------
@@ -49,6 +53,8 @@ namespace RavenM.DevSession
                 case DevMsg.Welcome: w.Write(m.SessionId); w.Write(m.PeerId); WriteInfo(w, m.Info); break;
                 case DevMsg.Reject: case DevMsg.Bye: Str(w, m.Reason); break;
                 case DevMsg.Ping: case DevMsg.Pong: w.Write(m.SessionId); w.Write(m.Stamp); break;
+                case DevMsg.LobbyData: case DevMsg.MemberData: Str(w, m.Key); LongStr(w, m.Value); break;
+                case DevMsg.LobbyOpen: case DevMsg.LobbyClose: w.Write(m.SessionId); break;
             }
             w.Flush();
             var b = ms.ToArray();
@@ -69,6 +75,13 @@ namespace RavenM.DevSession
             w.Write((byte)b.Length); w.Write(b);
         }
 
+        static void LongStr(BinaryWriter w, string s)
+        {
+            var b = Encoding.UTF8.GetBytes(s ?? "");
+            if (b.Length > MaxValue) { Array.Resize(ref b, MaxValue); }
+            w.Write((ushort)b.Length); w.Write(b);
+        }
+
         // ---------- decode: null for anything malformed (wrong magic, unknown type, short, oversized, trailing bytes) ----------
         public static DevMessage Decode(byte[] data)
         {
@@ -79,7 +92,7 @@ namespace RavenM.DevSession
                 var r = new BinaryReader(new MemoryStream(data, 4, data.Length - 4, false));
                 var m = new DevMessage { Protocol = r.ReadUInt16() };
                 byte t = r.ReadByte();
-                if (t < 1 || t > 6) return null;
+                if (t < 1 || t > 10) return null;
                 m.Type = (DevMsg)t;
                 switch (m.Type)
                 {
@@ -87,6 +100,8 @@ namespace RavenM.DevSession
                     case DevMsg.Welcome: m.SessionId = r.ReadUInt32(); m.PeerId = r.ReadByte(); m.Info = ReadInfo(r); break;
                     case DevMsg.Reject: case DevMsg.Bye: m.Reason = ReadStr(r); break;
                     case DevMsg.Ping: case DevMsg.Pong: m.SessionId = r.ReadUInt32(); m.Stamp = r.ReadUInt32(); break;
+                    case DevMsg.LobbyData: case DevMsg.MemberData: m.Key = ReadStr(r); m.Value = ReadLongStr(r); break;
+                    case DevMsg.LobbyOpen: case DevMsg.LobbyClose: m.SessionId = r.ReadUInt32(); break;
                 }
                 if (r.BaseStream.Position != r.BaseStream.Length) return null;
                 return m;
@@ -98,6 +113,15 @@ namespace RavenM.DevSession
         static PeerInfo ReadInfo(BinaryReader r)
         {
             return new PeerInfo { RavenMBuild = ReadStr(r), ReloadedVersion = ReadStr(r), GameBuild = ReadStr(r), Name = ReadStr(r) };
+        }
+
+        static string ReadLongStr(BinaryReader r)
+        {
+            int n = r.ReadUInt16();
+            if (n > MaxValue) throw new ArgumentException("value too long");
+            var b = r.ReadBytes(n);
+            if (b.Length != n) throw new EndOfStreamException();
+            return Encoding.UTF8.GetString(b);
         }
 
         static string ReadStr(BinaryReader r)

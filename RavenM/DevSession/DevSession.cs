@@ -45,6 +45,22 @@ namespace RavenM.DevSession
         const float HandshakeTimeout = 10f, PingEvery = 1f, SilenceTimeout = 15f;
         static readonly System.Random rng = new System.Random();
 
+        // Used by DevLobby (Gate B).
+        public uint SessionId { get { return sessionId; } }
+        public int Port { get { return cfgPort.Value; } }
+        public bool BindLan { get { return cfgBindLan.Value; } }
+        public string HostAddress { get { return cfgAddress.Value; } }
+        public string GuestName { get { var p = peers.Find(x => x.Welcomed); return p != null ? p.Name : null; } }
+
+        public void SendToOthers(DevMessage m)
+        {
+            if (Current != State.Connected) return;
+            byte[] b;
+            try { b = Handshake.Encode(m); } catch (Exception e) { Log("Not sent: " + e.Message); return; }
+            if (IsHost) { foreach (var p in peers) if (p.Welcomed) Send(p.Conn, b); }
+            else if (toHost != HSteamNetConnection.Invalid) Send(toHost, b);
+        }
+
         public static void Init(GameObject host, ConfigFile c)
         {
             instance = host.AddComponent<DevSession>();
@@ -166,6 +182,7 @@ namespace RavenM.DevSession
 
         void Teardown()
         {
+            try { DevLobby.Close(false); } catch (Exception e) { Log("Lobby close: " + e.Message); }
             foreach (var p in peers) SteamNetworkingSockets.CloseConnection(p.Conn, 0, "dev session closed", true);
             peers.Clear();
             if (toHost != HSteamNetConnection.Invalid) SteamNetworkingSockets.CloseConnection(toHost, 0, "dev session closed", true);
@@ -198,7 +215,7 @@ namespace RavenM.DevSession
                 else if (st == ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_ClosedByPeer || st == ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_ProblemDetectedLocally)
                 {
                     var p = peers.Find(x => x.Conn == cb.m_hConn);
-                    if (p != null) { Log("Guest " + (p.Welcomed ? p.Name : "(no hello)") + " left: " + cb.m_info.m_eEndReason + " " + cb.m_info.m_szEndDebug); peers.Remove(p); }
+                    if (p != null) { Log("Guest " + (p.Welcomed ? p.Name : "(no hello)") + " left: " + cb.m_info.m_eEndReason + " " + cb.m_info.m_szEndDebug); peers.Remove(p); if (p.Welcomed) DevLobby.OnGuestLeft(); }
                     SteamNetworkingSockets.CloseConnection(cb.m_hConn, 0, null, false);
                 }
             }
@@ -281,18 +298,20 @@ namespace RavenM.DevSession
                     Send(conn, Handshake.Encode(new DevMessage { Type = DevMsg.Welcome, SessionId = sessionId, PeerId = p.Id, Info = Me() }));
                     Log("Welcomed " + p.Name + " as peer " + p.Id);
                     SetState(State.Connected);
+                    DevLobby.OnGuestWelcomed(p.Name);
                     return;
                 }
                 if (m.Type == DevMsg.Ping) Send(conn, Handshake.Encode(new DevMessage { Type = DevMsg.Pong, SessionId = m.SessionId, Stamp = m.Stamp }));
                 else if (m.Type == DevMsg.Pong) { if (m.SessionId == sessionId) p.RttMs = (int)((uint)(now * 1000f) - m.Stamp); else dropped++; }
-                else if (m.Type == DevMsg.Bye) { Log("Guest said bye: " + m.Reason); SteamNetworkingSockets.CloseConnection(conn, 0, "bye", false); peers.Remove(p); }
+                else if (m.Type == DevMsg.Bye) { Log("Guest said bye: " + m.Reason); SteamNetworkingSockets.CloseConnection(conn, 0, "bye", false); peers.Remove(p); DevLobby.OnGuestLeft(); }
+                else if (m.Type == DevMsg.MemberData) DevLobby.Receive(m, false, null);
                 else dropped++;
             });
             for (int i = peers.Count - 1; i >= 0; i--)
             {
                 var p = peers[i];
                 if (!p.Welcomed && now - p.Since > HandshakeTimeout) Reject(p, "No hello within " + HandshakeTimeout + " s");
-                else if (p.Welcomed && now - p.LastHeard > SilenceTimeout) { Log("Guest " + p.Name + " timed out"); SteamNetworkingSockets.CloseConnection(p.Conn, Handshake.EndTimeout, "timeout", false); peers.RemoveAt(i); }
+                else if (p.Welcomed && now - p.LastHeard > SilenceTimeout) { Log("Guest " + p.Name + " timed out"); SteamNetworkingSockets.CloseConnection(p.Conn, Handshake.EndTimeout, "timeout", false); peers.RemoveAt(i); DevLobby.OnGuestLeft(); }
                 else if (p.Welcomed && now - p.LastPing > PingEvery) { p.LastPing = now; Send(p.Conn, Handshake.Encode(new DevMessage { Type = DevMsg.Ping, SessionId = sessionId, Stamp = (uint)(now * 1000f) })); }
             }
             if (Current == State.Connected && !peers.Exists(x => x.Welcomed)) SetState(State.Hosting);
@@ -328,6 +347,10 @@ namespace RavenM.DevSession
                     case DevMsg.Pong:
                         if (m.SessionId == sessionId) rttMs = (int)((uint)(now * 1000f) - m.Stamp); else dropped++;   // stale session: ignore
                         break;
+                    case DevMsg.LobbyData: case DevMsg.MemberData: case DevMsg.LobbyOpen: case DevMsg.LobbyClose:
+                        if (Current != State.Connected) { dropped++; return; }
+                        try { DevLobby.Receive(m, true, hostName); } catch (Exception e) { Log("Lobby: " + e); }
+                        break;
                     case DevMsg.Ping:
                         Send(toHost, Handshake.Encode(new DevMessage { Type = DevMsg.Pong, SessionId = m.SessionId, Stamp = m.Stamp })); break;
                     case DevMsg.Bye:
@@ -348,7 +371,7 @@ namespace RavenM.DevSession
         void OnGUI()
         {
             if (!show || cfgEnabled == null || !cfgEnabled.Value) return;
-            win = GUILayout.Window(0x5243, win, DrawWindow, "Co-op dev session (Gate A)", GUILayout.Width(460));
+            win = GUILayout.Window(0x5243, win, DrawWindow, "Co-op dev session (Gate B)", GUILayout.Width(460));
         }
 
         void DrawWindow(int id)
@@ -370,8 +393,15 @@ namespace RavenM.DevSession
             if (GUILayout.Button(Current == State.Connecting || Current == State.Handshaking ? "Cancel" : Current == State.Failed ? "Clear" : "Disconnect"))
             { if (Current == State.Failed) { Teardown(); SetState(State.Off); LastError = ""; } else Disconnect(); }
             GUI.enabled = true;
+            // Gate B: the host opens RavenM's match lobby over this session; the guest follows automatically.
+            if (Current == State.Connected)
+            {
+                GUILayout.Label("Match lobby: " + (DevLobby.Active ? "open" + (IsHost ? "  ·  guest loaded: " + (DevLobby.Store.GetMember(DevLobby.Store.OtherId, "loaded") == "yes" ? "yes" : "not yet") : "  ·  waiting for the host to start") : "closed"));
+                if (IsHost && GUILayout.Button(DevLobby.Active ? "Close match lobby" : "Open match lobby"))
+                { try { if (DevLobby.Active) DevLobby.Close(true); else DevLobby.OpenAsHost(); } catch (Exception e) { Log("Lobby: " + e); LastError = "Lobby: " + e.Message; } }
+            }
             if (GUILayout.Button("Copy diagnostics")) { GUIUtility.systemCopyBuffer = Diagnostics(); Log("Diagnostics copied"); }
-            GUILayout.Label("Gate A carries no gameplay: matches are unaffected.");
+            GUILayout.Label(DevLobby.Active ? "Host: pick a vanilla map and start from Instant Action." : "No match is shared until the host opens the match lobby.");
             GUI.DragWindow();
         }
 
@@ -401,6 +431,7 @@ namespace RavenM.DevSession
             sb.AppendLine("protocol " + Handshake.Protocol + " ravenm " + me.RavenMBuild + " reloaded " + (me.ReloadedVersion == "" ? "(none)" : me.ReloadedVersion) + " game " + me.GameBuild);
             sb.AppendLine("guests " + peers.FindAll(x => x.Welcomed).Count + " rtt_ms " + Rtt() + " steam_ping_ms " + SteamPing() + " in " + msgsIn + " out " + msgsOut + " dropped " + dropped);
             sb.AppendLine("bind_lan " + cfgBindLan.Value + " allow_without_auth " + cfgAllowWithoutAuth.Value);
+            sb.AppendLine("lobby " + (DevLobby.Active ? "open" : "closed") + " members " + DevLobby.Store.MemberCount + " started " + DevLobby.Store.Get("started") + " guest_loaded " + DevLobby.Store.GetMember(DevLobby.Store.OtherId, "loaded"));
             sb.AppendLine("last " + LastError);
             return sb.ToString();
         }

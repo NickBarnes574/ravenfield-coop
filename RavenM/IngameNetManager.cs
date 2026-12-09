@@ -1135,7 +1135,8 @@ namespace RavenM
                     case ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_Connecting:
                         Plugin.logger.LogInfo($"Connection request from: {info.m_identityRemote.GetSteamID()}");
 
-                        bool inLobby = false;
+                        // Gate B: the dev session guest arrives on the dev match socket (build already checked by the handshake).
+                        bool inLobby = RavenM.DevSession.DevLobby.IsGameSocket(info.m_hListenSocket);
                         foreach (var memberId in LobbySystem.instance.GetLobbyMembers())
                         {
                             if (!LobbySystem.instance.CurrentBannedMembers.Contains(memberId) && info.m_identityRemote.GetSteamID() == memberId)
