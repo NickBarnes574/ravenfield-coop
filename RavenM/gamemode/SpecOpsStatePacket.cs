@@ -177,10 +177,19 @@ namespace RavenM
                 typeof(FpsActorController).GetMethod("TogglePhotoMode", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(FpsActorController.instance, null);
 
             if (IngameNetManager.instance.IsHost)
-                return !IngameNetManager.instance.GetPlayers().All(actor => actor.dead);
+            {
+                // Gate E: a guest still on the deploy screen has a dead actor. Upstream counted that as dead, so the
+                // host dying before the guest inserted failed the mission. A player who has never been alive yet is
+                // pending, not dead.
+                var players = IngameNetManager.instance.GetPlayers();
+                foreach (var p in players) if (p != null && !p.dead) SeenAlive.Add(p.GetInstanceID());
+                return players.Any(p => p != null && (!p.dead || !SeenAlive.Contains(p.GetInstanceID())));
+            }
 
             return true;
         }
+
+        internal static readonly HashSet<int> SeenAlive = new HashSet<int>();
 
         static IEnumerator DefeatDetour(SpecOpsMode __instance)
         {

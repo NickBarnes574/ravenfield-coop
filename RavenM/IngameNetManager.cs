@@ -973,6 +973,7 @@ namespace RavenM
         {
             Plugin.logger.LogInfo("Starting server.");
             Combat.HitAuthority.ResetMatch();
+            NoEndPatch.SeenAlive.Clear();
 
             IsHost = true;
 
@@ -1003,6 +1004,7 @@ namespace RavenM
         {
             Plugin.logger.LogInfo("Starting client.");
             Combat.HitAuthority.ResetMatch();
+            NoEndPatch.SeenAlive.Clear();
 
             IsClient = true;
 
