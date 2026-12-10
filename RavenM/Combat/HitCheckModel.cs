@@ -26,7 +26,7 @@ namespace RavenM.Combat
         public float MaxRange = 1500f;          // longest vanilla engagement incl. vehicles' guns, with margin
         public float MaxPointOffset = 6f;       // direct hit: host's target position lags the guest's by ~1 RTT
         public float MaxSplashOffset = 20f;     // explosions hit actors well away from the impact point
-        public float MaxDamage = 1000f;         // one hit; vanilla rockets/AT stay below this
+        public float MaxDamage = 5000f;         // one hit; a vanilla direct rocket hit did 1200 (Gate C run 3), so 1000 was too low
         public int MaxPerSecond = 40;           // per source actor: full-auto + shotgun pellets + splash on a group
 
         readonly HashSet<long> seen = new HashSet<long>();

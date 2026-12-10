@@ -25,7 +25,8 @@ static class HitCheckTests
         f = Good(3); f.SourceOwnedBySender = false; T(c.Check(f) == HitVerdict.NotYourActor, "shooting as someone else's actor");
         f = Good(4); f.TargetKnown = false; T(c.Check(f) == HitVerdict.UnknownTarget, "unknown target");
         f = Good(5); f.TargetDead = true; T(c.Check(f) == HitVerdict.TargetDead, "already dead (late hit)");
-        f = Good(6); f.HealthDamage = 5000f; T(c.Check(f) == HitVerdict.TooMuchDamage, "absurd damage");
+        f = Good(6); f.HealthDamage = 50000f; T(c.Check(f) == HitVerdict.TooMuchDamage, "absurd damage");
+        f = Good(60); f.HealthDamage = 1200f; T(c.Check(f) == HitVerdict.Accept, "direct rocket hit (1200) accepted");
         f = Good(7); f.HealthDamage = -1f; T(c.Check(f) == HitVerdict.TooMuchDamage, "negative damage");
         f = Good(8); f.HealthDamage = float.NaN; T(c.Check(f) == HitVerdict.TooMuchDamage, "NaN damage");
         f = Good(9); f.ShooterToTarget = 3000f; T(c.Check(f) == HitVerdict.TooFar, "too far");
