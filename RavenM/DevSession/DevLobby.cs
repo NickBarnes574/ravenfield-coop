@@ -269,8 +269,10 @@ namespace RavenM.DevSession
         {
             static bool Prefix(IngameNetManager __instance)
             {
-                if (!Active || Store.IsHost) return true;
-                __instance.C2SConnection = ConnectGame();
+                if (!Active) return true;
+                // Run 8: RavenM's timeout reconnect also ran on the host; with no P2P listener its ConnectP2P to
+                // itself failed 30 times and each attempt overwrote the host's working connection handle.
+                __instance.C2SConnection = Store.IsHost ? ConnectSelf() : ConnectGame();
                 return false;
             }
         }
