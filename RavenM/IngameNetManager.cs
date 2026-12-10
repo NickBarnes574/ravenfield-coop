@@ -904,6 +904,102 @@ namespace RavenM
                 GUI.DrawTexture(new Rect(315f, Screen.height - 60f, 50f, 50f), MicTexture);
         }
 
+        /// <summary>
+        /// Host: forget a guest's match connection and remove every actor it owned (was inline in OnConnectionStatus).
+        /// Gate F: also called when the dev session sees the guest leave, because a guest that quits the game may
+        /// never close its match connection cleanly and its soldier stayed behind as an unhittable ghost.
+        /// </summary>
+        public void DropPeerConnection(HSteamNetConnection conn)
+        {
+                        // We destroy all the actors that were left behind.
+                        if (ServerConnections.Contains(conn))
+                        {
+                            ServerConnections.Remove(conn);
+
+                            if (!ConnectionGuidMap.ContainsKey(conn))
+                                return;
+
+                            var guid = ConnectionGuidMap[conn];
+
+                            if (!GuidActorOwnership.ContainsKey(guid))
+                                return;
+
+                            var actors = GuidActorOwnership[guid];
+                            GuidActorOwnership.Remove(guid);
+
+                            foreach (var id in actors)
+                            {
+                                if (!ClientActors.ContainsKey(id))
+                                    continue;
+
+                                var actor = ClientActors[id];
+
+                                var controller = actor.controller as NetActorController;
+
+                                if ((controller.Flags & (int)ActorStateFlags.AiControlled) == 0)
+                                {
+                                    var leaveMsg = $"{actor.name} has left the map.";
+
+                                    ChatManager.instance.AppendToChatLink(ChatManager.HASH_USER_NULL, leaveMsg);
+                                    /*
+                                    using MemoryStream memoryStream = new MemoryStream();
+                                    var chatPacket = new ChatPacket
+                                    {
+                                        Id = -1,
+                                        Message = leaveMsg,
+                                        TeamOnly = false,
+                                    };
+
+                                    using (var writer = new ProtocolWriter(memoryStream))
+                                    {
+                                        writer.Write(chatPacket);
+                                    }
+                                    byte[] data = memoryStream.ToArray();
+
+                                    RavenM.RSPatch.RavenscriptEventsManagerPatch.events.onPlayerDisconnect.Invoke(actor);
+                                    SendPacketToServer(data, PacketType.Chat, Constants.k_nSteamNetworkingSend_Reliable);
+                                    */
+                                }
+
+                                // Gate E (test 8): a guest who leaves while driving never sends LeaveSeat, and the
+                                // LeaveSeat prefix skips owned actors (we own it below), so the host never took the
+                                // vehicle back and could not drive it. Take it back here.
+                                if (IsHost && actor.IsSeated() && actor.seat != null && actor.seat.IsDriverSeat() && actor.seat.vehicle != null)
+                                {
+                                    var vguid = actor.seat.vehicle.GetComponent<GuidComponent>();
+                                    if (vguid != null)
+                                    {
+                                        OwnedVehicles.Add(vguid.guid);
+                                        actor.seat.vehicle.isInvulnerable = false;
+                                        Plugin.logger.LogInfo($"[Vehicle] {actor.name} left while driving {actor.seat.vehicle.name}: host takes it back");
+                                    }
+                                }
+
+                                {
+                                    // Assume ownership so that we are allowed to kill the actor,
+                                    // then release it so we don't try and send updates.
+                                    OwnedActors.Add(id);
+                                    DestroyActor(actor);
+                                    OwnedActors.Remove(id);
+
+                                    using MemoryStream memoryStream = new MemoryStream();
+                                    var removeActorPacket = new RemoveActorPacket()
+                                    {
+                                        Id = id,
+                                    };
+
+                                    using (var writer = new ProtocolWriter(memoryStream))
+                                    {
+                                        writer.Write(removeActorPacket);
+                                    }
+                                    byte[] data = memoryStream.ToArray();
+
+                                    SendPacketToServer(data, PacketType.RemoveActor, Constants.k_nSteamNetworkingSend_Reliable);
+                                }
+                            }
+                        }
+        }
+
         public void ResetState()
         {
             _ticker2 = 0f;
@@ -1203,93 +1299,7 @@ namespace RavenM
                         Plugin.logger.LogInfo($"Killing connection from {info.m_identityRemote.GetSteamID()} for invaild hSock.");
                         SteamNetworkingSockets.CloseConnection(pCallback.m_hConn, 0, null, false);
 
-                        // We destroy all the actors that were left behind.
-                        if (ServerConnections.Contains(pCallback.m_hConn))
-                        {
-                            ServerConnections.Remove(pCallback.m_hConn);
-
-                            if (!ConnectionGuidMap.ContainsKey(pCallback.m_hConn))
-                                break;
-
-                            var guid = ConnectionGuidMap[pCallback.m_hConn];
-
-                            if (!GuidActorOwnership.ContainsKey(guid))
-                                break;
-
-                            var actors = GuidActorOwnership[guid];
-                            GuidActorOwnership.Remove(guid);
-
-                            foreach (var id in actors)
-                            {
-                                if (!ClientActors.ContainsKey(id))
-                                    continue;
-
-                                var actor = ClientActors[id];
-
-                                var controller = actor.controller as NetActorController;
-
-                                if ((controller.Flags & (int)ActorStateFlags.AiControlled) == 0)
-                                {
-                                    var leaveMsg = $"{actor.name} has left the map.";
-
-                                    ChatManager.instance.AppendToChatLink(ChatManager.HASH_USER_NULL, leaveMsg);
-                                    /*
-                                    using MemoryStream memoryStream = new MemoryStream();
-                                    var chatPacket = new ChatPacket
-                                    {
-                                        Id = -1,
-                                        Message = leaveMsg,
-                                        TeamOnly = false,
-                                    };
-
-                                    using (var writer = new ProtocolWriter(memoryStream))
-                                    {
-                                        writer.Write(chatPacket);
-                                    }
-                                    byte[] data = memoryStream.ToArray();
-
-                                    RavenM.RSPatch.RavenscriptEventsManagerPatch.events.onPlayerDisconnect.Invoke(actor);
-                                    SendPacketToServer(data, PacketType.Chat, Constants.k_nSteamNetworkingSend_Reliable);
-                                    */
-                                }
-
-                                // Gate E (test 8): a guest who leaves while driving never sends LeaveSeat, and the
-                                // LeaveSeat prefix skips owned actors (we own it below), so the host never took the
-                                // vehicle back and could not drive it. Take it back here.
-                                if (IsHost && actor.IsSeated() && actor.seat != null && actor.seat.IsDriverSeat() && actor.seat.vehicle != null)
-                                {
-                                    var vguid = actor.seat.vehicle.GetComponent<GuidComponent>();
-                                    if (vguid != null)
-                                    {
-                                        OwnedVehicles.Add(vguid.guid);
-                                        actor.seat.vehicle.isInvulnerable = false;
-                                        Plugin.logger.LogInfo($"[Vehicle] {actor.name} left while driving {actor.seat.vehicle.name}: host takes it back");
-                                    }
-                                }
-
-                                {
-                                    // Assume ownership so that we are allowed to kill the actor,
-                                    // then release it so we don't try and send updates.
-                                    OwnedActors.Add(id);
-                                    DestroyActor(actor);
-                                    OwnedActors.Remove(id);
-
-                                    using MemoryStream memoryStream = new MemoryStream();
-                                    var removeActorPacket = new RemoveActorPacket()
-                                    {
-                                        Id = id,
-                                    };
-
-                                    using (var writer = new ProtocolWriter(memoryStream))
-                                    {
-                                        writer.Write(removeActorPacket);
-                                    }
-                                    byte[] data = memoryStream.ToArray();
-
-                                    SendPacketToServer(data, PacketType.RemoveActor, Constants.k_nSteamNetworkingSend_Reliable);
-                                }
-                            }
-                        }
+                        DropPeerConnection(pCallback.m_hConn);
 
                         break;
                 }

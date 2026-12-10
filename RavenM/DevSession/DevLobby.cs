@@ -119,7 +119,26 @@ namespace RavenM.DevSession
             DevSession.instance.SendToOthers(new DevMessage { Type = DevMsg.LobbyOpen, SessionId = DevSession.instance.SessionId });
         }
 
-        public static void OnGuestLeft() { Store.OtherLeft(); }
+        public static void OnGuestLeft()
+        {
+            Store.OtherLeft();
+            // Gate F (content run, test 1): a guest that quit the game mid-match left its soldier on the host as an
+            // unhittable ghost; its match connection was never closed cleanly. The dev session knows it left, so drop
+            // every match connection whose actors the host does not own.
+            var net = IngameNetManager.instance;
+            if (net == null || !net.IsHost) return;
+            foreach (var c in new System.Collections.Generic.List<HSteamNetConnection>(net.ServerConnections))
+            {
+                Guid g;
+                if (!net.ConnectionGuidMap.TryGetValue(c, out g) || !net.GuidActorOwnership.ContainsKey(g)) continue;
+                bool hostOwns = false;
+                foreach (var id in net.GuidActorOwnership[g]) if (net.OwnedActors.Contains(id)) { hostOwns = true; break; }
+                if (hostOwns) continue;
+                Log("Guest left: removing its match connection and " + net.GuidActorOwnership[g].Count + " actor(s)");
+                SteamNetworkingSockets.CloseConnection(c, 0, "Guest left", false);
+                net.DropPeerConnection(c);
+            }
+        }
 
         public static void Receive(DevMessage m, bool fromHost, string hostName)
         {

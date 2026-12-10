@@ -908,6 +908,18 @@ namespace RavenM
                 OwnerID = new CSteamID(ulong.Parse(SteamMatchmaking.GetLobbyData(ActualLobbyID, "owner")));
                 Plugin.logger.LogInfo($"Host ID: {OwnerID}");
 
+                // Gate F (Nick 10 Dec): no automatic downloads. Different or missing content refuses the guest with a
+                // reason naming the mods; the dev panel offers the download as the guest's own choice. Checked before
+                // the stock Instant Action page opens, so a refused guest stays on its own menu.
+                var advertised = new List<PublishedFileId_t>();
+                foreach (var s in SteamMatchmaking.GetLobbyData(ActualLobbyID, "mods").Split(','))
+                { ulong v; if (ulong.TryParse(s, out v) && v != 0) advertised.Add(new PublishedFileId_t(v)); }
+                if (Content.ContentGate.GuestRefuses(GetLobbyData("manifest"), advertised))
+                {
+                    ModsToDownload.Clear();
+                    return;
+                }
+
                 MainMenu.instance.OpenPageIndex(MainMenu.PAGE_INSTANT_ACTION);
                 ReadyToPlay = false;
 
@@ -954,13 +966,6 @@ namespace RavenM
                     {
                         ModsToDownload.Add(mod_id);
                     }
-                }
-                // Gate F (Nick 10 Dec): no automatic downloads. Different or missing content refuses the guest with a
-                // reason naming the mods; the dev panel offers the download as the guest's own choice.
-                if (Content.ContentGate.GuestRefuses(GetLobbyData("manifest"), ServerMods))
-                {
-                    ModsToDownload.Clear();
-                    return;
                 }
                 SteamMatchmaking.SetLobbyMemberData(ActualLobbyID, "modsDownloaded", (ServerMods.Count - ModsToDownload.Count).ToString());
                 TriggerModRefresh();
