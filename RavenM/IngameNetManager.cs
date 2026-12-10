@@ -1779,7 +1779,10 @@ namespace RavenM
                                                 for (int i = 0; i < 2; i++)
                                                 {
                                                     if (currentBattalions[i] > gameUpdatePacket.RemainingBattalions[i])
+                                                    {
+                                                        Plugin.logger.LogInfo($"[Match] team {i} lost a battalion ({currentBattalions[i]} -> {gameUpdatePacket.RemainingBattalions[i]})");
                                                         typeof(BattleMode).GetMethod("OnNoTicketsRemaining", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(battleObj, new object[] { i });
+                                                    }
                                                 }
 
                                                 typeof(BattleMode).GetField("remainingBattalions", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(battleObj, gameUpdatePacket.RemainingBattalions);

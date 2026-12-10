@@ -308,7 +308,9 @@ namespace RavenM.DevSession
             static void Postfix()
             {
                 var ls = LobbySystem.instance;
-                if (ls != null && ls.InLobby && ls.IsLobbyOwner && GameManager.gameOver) { ls.SetLobbyDataDedup("started", "false"); Log("Match over: lobby no longer joinable"); if (DevSession.instance != null) DevSession.instance.Snapshot("match over"); }
+                if (ls != null && ls.InLobby && ls.IsLobbyOwner && GameManager.gameOver) { ls.SetLobbyDataDedup("started", "false"); Log("Match over: lobby no longer joinable"); }
+                // Gate D: both copies record when (and whether) they saw the match end.
+                if (Active) { Log("Match ended here (" + (Store.IsHost ? "host" : "guest") + "), game over " + GameManager.gameOver); if (DevSession.instance != null) DevSession.instance.Snapshot("match over"); }
             }
         }
     }
