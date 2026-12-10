@@ -234,7 +234,9 @@ namespace RavenM
         }
     }
 
-    [HarmonyPatch(typeof(InstantActionConfigMenu), "SetGameMode")]
+    // Gate E (Spec Ops): EA40's SetGameMode takes (GameModeInfo, bool resetConfiguration). The one-argument
+    // signature RavenM targeted no longer exists, so this patch never applied and guests never changed mode.
+    [HarmonyPatch(typeof(InstantActionConfigMenu), "SetGameMode", new System.Type[] { typeof(GameModeInfo), typeof(bool) })]
     public class SetGameModePatch
     {
         static void Postfix(GameModeInfo info)
@@ -603,7 +605,7 @@ namespace RavenM
         {
             foreach (var key in BuiltInGameModeDict.Keys)
             {
-                if (BuiltInGameModeDict[key] == name)
+                if (string.Equals(BuiltInGameModeDict[key], name, StringComparison.InvariantCultureIgnoreCase))
                     return key;
             }
             return BuiltInGameMode.None;
@@ -626,6 +628,15 @@ namespace RavenM
             if (m is SpookOpsMode) return BuiltInGameMode.Haunted;
             if (m is TestMode) return BuiltInGameMode.Test;
             return BuiltInGameMode.None;
+        }
+
+        /// <summary>Gate E: EA40 signature SetGameMode(GameModeInfo, bool resetConfiguration). Logs when it changes.</summary>
+        public void SetMenuGameMode(BuiltInGameMode mode, bool reset = true)
+        {
+            var info = GetGameModeInfo(mode);
+            if (info == null || InstantActionConfigMenu.instance == null) { Plugin.logger.LogWarning("[Lobby] can't set game mode " + mode); return; }
+            InstantActionConfigMenu.instance.SetGameMode(info, reset);
+            Plugin.logger.LogInfo("[Lobby] menu game mode -> " + mode + " (" + info.name + ")");
         }
 
         public GameModeInfo GetGameModeInfo(BuiltInGameMode mode, bool isOfficial = true)
@@ -1087,7 +1098,7 @@ namespace RavenM
             Plugin.logger.LogInfo("Check game parameters");
             // TO DO: further check for some modded game mode
             // can you fxxkin believe when you restart and back to here from ingame, the game mode is wrong one, the default value??? so the non-host client will stick into wrong mode. of course this is also because the game mode is set only when its changed
-            instantActionConfigMenu.Method("SetGameMode", GetGameModeInfo(currentGameMode)).GetValue();
+            SetMenuGameMode(currentGameMode, false);
 
             instantActionConfigMenu.Method("StartGame").GetValue();
         }
@@ -1291,7 +1302,7 @@ namespace RavenM
             {
                 var modeType = GetGameMode(SteamMatchmaking.GetLobbyData(ActualLobbyID, "gameMode"));
                 if (modeType != currentGameMode)  // FIXME: the game mode should be chosen after the map is selected?
-                    instantActionConfigMenu.Method("SetGameMode", GetGameModeInfo(modeType)).GetValue();
+                    SetMenuGameMode(modeType);
                 var isNightEnable = ParseLobbyBool(SteamMatchmaking.GetLobbyData(ActualLobbyID, "nightMode"));
                 InstantActionConfigMenu.instance.ToggleNight(isNightEnable);
                 nightToggle.isOn = isNightEnable;
@@ -1299,12 +1310,16 @@ namespace RavenM
                 instantActionConfigMenu.Field("botAmountEagleIF").GetValue<TMP_InputField>().text = SteamMatchmaking.GetLobbyData(ActualLobbyID, "botAmountEagle");
                 instantActionConfigMenu.Field("botAmountRavenIF").GetValue<TMP_InputField>().text = SteamMatchmaking.GetLobbyData(ActualLobbyID, "botAmountRaven");
                 instantActionConfigMenu.Field("respawnTimeIF").GetValue<TMP_InputField>().text = SteamMatchmaking.GetLobbyData(ActualLobbyID, "respawnTime");
-                instantActionConfigMenu.Field("gameLengthDD").GetValue<TMP_Dropdown>().value = int.Parse(SteamMatchmaking.GetLobbyData(ActualLobbyID, "gameLength"));
+                int lobbyGameLength;
+                if (int.TryParse(SteamMatchmaking.GetLobbyData(ActualLobbyID, "gameLength"), out lobbyGameLength))
+                    instantActionConfigMenu.Field("gameLengthDD").GetValue<TMP_Dropdown>().value = lobbyGameLength;
 
                 // For SpecOps.
                 if (modeType == BuiltInGameMode.SpecOps)
                 {
-                    playerTeamDD.value = int.Parse(SteamMatchmaking.GetLobbyData(ActualLobbyID, "team"));
+                    int lobbyTeam;
+                    if (int.TryParse(SteamMatchmaking.GetLobbyData(ActualLobbyID, "team"), out lobbyTeam))
+                        playerTeamDD.value = lobbyTeam;
                 }
 
                 if (!ModManager.instance.contentHasFinishedLoading)

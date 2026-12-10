@@ -29,6 +29,8 @@ namespace RavenM
                 foreach (var kv in ls.BuiltInGameModeDict)
                     if (kv.Key != BuiltInGameMode.None && ls.GetGameModeInfo(kv.Key) == parameters.gameMode) { ls.currentGameMode = kv.Key; Put("gameMode", kv.Value); break; }
             Put("nightMode", parameters.nightMode.ToString());
+            // Gate E: Spec Ops guests join the host's (attacking) team; same index as the menu's team dropdown.
+            if (parameters.playerTeam == 0 || parameters.playerTeam == 1) Put("team", parameters.playerTeam.ToString());
             var ints = parameters.configuration != null ? parameters.configuration.integers : null;
             if (ints == null) return;
             if (ints.Has("countTeam0")) Put("botAmountEagle", ints.Get("countTeam0").ToString());
