@@ -65,7 +65,9 @@ namespace RavenM.Combat
         // Host relay: returns true when the message was a HitRequest (handled here, never relayed).
         public static bool HostIntercept(SteamNetworkingMessage_t msg)
         {
-            if (msg.m_cbSize < 4 || Marshal.ReadInt32(msg.m_pData) != (int)PacketType.HitRequest) return false;
+            // The packet type is a VarInt (ProtocolWriter): one byte for types below 128 (run 2 read 4 bytes here, so no
+            // hit request was ever recognised and they were relayed to everyone and ignored).
+            if (msg.m_cbSize < 1 || Marshal.ReadByte(msg.m_pData) != (byte)PacketType.HitRequest) return false;
             try
             {
                 var data = new byte[msg.m_cbSize];
