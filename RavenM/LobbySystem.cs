@@ -879,6 +879,7 @@ namespace RavenM
                     ModManager.instance.ReloadModContent();
                 SetLobbyDataDedup("owner", OwnerID.ToString());
                 SetLobbyDataDedup("mods", string.Join(",", mods.ToArray()));
+                SetLobbyDataDedup("manifest", Content.ContentGate.HostManifest());   // Gate F content check
                 SteamMatchmaking.SetLobbyMemberData(ActualLobbyID, "loaded", "yes");
                 SetLobbyDataDedup("started", "false");
 
@@ -953,6 +954,13 @@ namespace RavenM
                     {
                         ModsToDownload.Add(mod_id);
                     }
+                }
+                // Gate F (Nick 10 Dec): no automatic downloads. Different or missing content refuses the guest with a
+                // reason naming the mods; the dev panel offers the download as the guest's own choice.
+                if (Content.ContentGate.GuestRefuses(GetLobbyData("manifest"), ServerMods))
+                {
+                    ModsToDownload.Clear();
+                    return;
                 }
                 SteamMatchmaking.SetLobbyMemberData(ActualLobbyID, "modsDownloaded", (ServerMods.Count - ModsToDownload.Count).ToString());
                 TriggerModRefresh();

@@ -271,6 +271,7 @@ namespace RavenM.DevSession
         {
             if (cfgEnabled == null) return;
             if (cfgEnabled.Value && Input.GetKeyDown(KeyCode.F10) && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))) show = !show;
+            Content.ContentGate.Tick();
             if (Current == State.Off || Current == State.Failed) return;
             // Gate F: frame times for the perf line (worst and average since the last snapshot).
             perfFrames++; perfTime += Time.unscaledDeltaTime; if (Time.unscaledDeltaTime > perfWorst) perfWorst = Time.unscaledDeltaTime;
@@ -447,6 +448,7 @@ namespace RavenM.DevSession
             if (Current == State.Connected) GUILayout.Label("Round trip: " + RttText() + "  ·  Steam ping " + SteamPing() + " ms");
             GUILayout.Label("Messages in " + msgsIn + "  ·  out " + msgsOut + "  ·  dropped " + dropped);
             if (!string.IsNullOrEmpty(LastError)) GUILayout.Label("Last: " + LastError);
+            Content.ContentGate.DrawPanel();
             GUILayout.Space(6);
             bool idle = Current == State.Off || Current == State.Failed;
             GUI.enabled = idle;

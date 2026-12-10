@@ -7,3 +7,5 @@ mcs -nologo -out:build/tests/HandshakeTests.exe RavenM/DevSession/HandshakeModel
 mono build/tests/HandshakeTests.exe
 mcs -nologo -out:build/tests/HitCheckTests.exe RavenM/Combat/HitCheckModel.cs tests/HitCheckTests.cs
 mono build/tests/HitCheckTests.exe
+mcs -nologo -out:build/tests/ContentCheckTests.exe RavenM/Content/ContentCheckModel.cs tests/ContentCheckTests.cs
+mono build/tests/ContentCheckTests.exe
