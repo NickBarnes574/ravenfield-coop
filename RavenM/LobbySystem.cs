@@ -1054,6 +1054,9 @@ namespace RavenM
             }
         }
 
+        // Fork fix: before the host's match data arrives these keys are empty and bool.Parse threw every frame.
+        static bool ParseLobbyBool(string v) { bool b; return bool.TryParse(v, out b) && b; }
+
         private void StartAsClient()
         {
             ReadyToPlay = true;
@@ -1269,7 +1272,7 @@ namespace RavenM
                 var modeType = GetGameMode(SteamMatchmaking.GetLobbyData(ActualLobbyID, "gameMode"));
                 if (modeType != currentGameMode)  // FIXME: the game mode should be chosen after the map is selected?
                     instantActionConfigMenu.Method("SetGameMode", GetGameModeInfo(modeType)).GetValue();
-                var isNightEnable = bool.Parse(SteamMatchmaking.GetLobbyData(ActualLobbyID, "nightMode"));
+                var isNightEnable = ParseLobbyBool(SteamMatchmaking.GetLobbyData(ActualLobbyID, "nightMode"));
                 InstantActionConfigMenu.instance.ToggleNight(isNightEnable);
                 nightToggle.isOn = isNightEnable;
                 instantActionConfigMenu.Field("configFlagsToggle").GetValue<Toggle>().isOn = false;
@@ -1288,7 +1291,7 @@ namespace RavenM
                     return;
 
                 bool doubleCheck = false; //fix for entering into the wrong map with midgame joining, if is `true` then the check is pass
-                bool isTargetOfficialMap = bool.Parse(SteamMatchmaking.GetLobbyData(ActualLobbyID, "isOfficalMap"));
+                bool isTargetOfficialMap = ParseLobbyBool(SteamMatchmaking.GetLobbyData(ActualLobbyID, "isOfficalMap"));
                 string targetMapName = SteamMatchmaking.GetLobbyData(ActualLobbyID, "map");
                 if (mapEntryData.GetName() != targetMapName | isTargetOfficialMap != mapEntryData.IsOfficial())
                 {
