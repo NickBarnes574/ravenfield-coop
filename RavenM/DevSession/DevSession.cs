@@ -396,7 +396,7 @@ namespace RavenM.DevSession
             // Gate B: the host opens RavenM's match lobby over this session; the guest follows automatically.
             if (Current == State.Connected)
             {
-                GUILayout.Label("Match lobby: " + (DevLobby.Active ? "open" + (IsHost ? "  ·  guest loaded: " + (DevLobby.Store.GetMember(DevLobby.Store.OtherId, "loaded") == "yes" ? "yes" : "not yet") : "  ·  waiting for the host to start") : "closed"));
+                GUILayout.Label("Match lobby: " + (DevLobby.Active ? "open" + (IsHost ? "  ·  guest loaded: " + (DevLobby.Store.GetMember(DevLobby.Store.OtherId, "loaded") == "yes" ? "yes" : "not yet") : "  ·  follows the host's match") : "closed"));
                 if (IsHost && GUILayout.Button(DevLobby.Active ? "Close match lobby" : "Open match lobby"))
                 { try { if (DevLobby.Active) DevLobby.Close(true); else DevLobby.OpenAsHost(); } catch (Exception e) { Log("Lobby: " + e); LastError = "Lobby: " + e.Message; } }
             }

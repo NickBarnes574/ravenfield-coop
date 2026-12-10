@@ -1431,6 +1431,9 @@ namespace RavenM
                     for (int i = 0; i < mutatorCount; i++)
                     {
                         string configStr = SteamMatchmaking.GetLobbyData(LobbySystem.instance.ActualLobbyID, i + HASH_LOBBYDATAH_MUTATOR);
+                        // Fork fix (Gate B, 9 Dec): the list starts empty (CleanModConfigList), so any host mutator threw
+                        // ArgumentOutOfRange here every frame and the guest never reached StartAsClient.
+                        while (currentMutatorList.Count <= i) currentMutatorList.Add(null);
                         if (configStr != currentMutatorList[i])
                             JsonUtility.FromJson<SerializedMutatorInfo>(configStr)
                                 .Deserialize(GameManager.instance.gameInfo);
