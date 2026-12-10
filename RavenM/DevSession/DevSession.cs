@@ -272,6 +272,8 @@ namespace RavenM.DevSession
             if (cfgEnabled == null) return;
             if (cfgEnabled.Value && Input.GetKeyDown(KeyCode.F10) && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))) show = !show;
             if (Current == State.Off || Current == State.Failed) return;
+            // Gate F: frame times for the perf line (worst and average since the last snapshot).
+            perfFrames++; perfTime += Time.unscaledDeltaTime; if (Time.unscaledDeltaTime > perfWorst) perfWorst = Time.unscaledDeltaTime;
 
             try { SteamNetworkingSockets.RunCallbacks(); } catch { }
             float now = Time.unscaledTime;
@@ -496,6 +498,21 @@ namespace RavenM.DevSession
             catch { return -1; }
         }
 
+        int perfFrames; float perfTime, perfWorst;
+
+        // Gate F evidence: frame rate and network load since the last snapshot (reset each time it is written).
+        string PerfLine()
+        {
+            var net = IngameNetManager.instance;
+            float avg = perfFrames > 0 ? perfTime / perfFrames : 0f;
+            var line = "perf fps_avg " + (avg > 0 ? Math.Round(1f / avg, 1) : 0) + " frame_worst_ms " + Math.Round(perfWorst * 1000f)
+                + " frames " + perfFrames
+                + (net != null ? " pkts_in_s " + net._pps + " pkts_out_s " + net._ppsOut + " bytes_out_s " + net._bytesOut + " actors " + net.ClientActors.Count : "")
+                + " mono_mb " + Math.Round(GC.GetTotalMemory(false) / 1048576.0);
+            perfFrames = 0; perfTime = 0f; perfWorst = 0f;
+            return line;
+        }
+
         public string Diagnostics()
         {
             var me = Me();
@@ -513,6 +530,7 @@ namespace RavenM.DevSession
                 + " (mode " + LobbySystem.ActiveMode() + ", name '" + (GameModeBase.activeGameMode != null ? GameModeBase.activeGameMode.gameModeName : "-") + "')");
             sb.AppendLine("combat " + RavenM.Combat.HitAuthority.Summary() + (RavenM.Combat.HitAuthority.Enabled ? "" : " (host validated hits OFF)"));
             sb.AppendLine("lobby " + (DevLobby.Active ? "open" : "closed") + " members " + DevLobby.Store.MemberCount + " started " + DevLobby.Store.Get("started") + " guest_loaded " + DevLobby.Store.GetMember(DevLobby.Store.OtherId, "loaded"));
+            sb.AppendLine(PerfLine());
             sb.AppendLine("last " + LastError);
             return sb.ToString();
         }
