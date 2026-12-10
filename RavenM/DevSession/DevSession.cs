@@ -508,6 +508,7 @@ namespace RavenM.DevSession
             sb.AppendLine("bind_lan " + cfgBindLan.Value + " allow_without_auth " + cfgAllowWithoutAuth.Value);
             sb.AppendLine(MatchFacts.Line());
             sb.AppendLine(MatchFacts.Vehicles());
+            var specOpsLine = MatchFacts.SpecOps(); if (specOpsLine != null) sb.AppendLine(specOpsLine);
             sb.AppendLine("state packets sent " + IngameNetManager.StateSent + " received " + IngameNetManager.StateReceived
                 + " (mode " + LobbySystem.ActiveMode() + ", name '" + (GameModeBase.activeGameMode != null ? GameModeBase.activeGameMode.gameModeName : "-") + "')");
             sb.AppendLine("combat " + RavenM.Combat.HitAuthority.Summary() + (RavenM.Combat.HitAuthority.Enabled ? "" : " (host validated hits OFF)"));

@@ -37,6 +37,44 @@ namespace RavenM.DevSession
             catch (Exception e) { return "match ? (" + e.Message + ")"; }
         }
 
+        static readonly FieldInfo SoRunning = typeof(SpecOpsMode).GetField("gameIsRunning", BindingFlags.Instance | BindingFlags.NonPublic);
+        static readonly FieldInfo SoExfil = typeof(SpecOpsMode).GetField("exfiltrationSpawned", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        // Gate E evidence: the Spec Ops mission as this copy sees it (scenarios by type with done/detected, objectives,
+        // exfil, attackers alive), so host and guest can be compared by timestamp.
+        public static string SpecOps()
+        {
+            try
+            {
+                var so = GameModeBase.activeGameMode as SpecOpsMode;
+                if (so == null) return null;
+                var sb = new StringBuilder("specops running " + (SoRunning != null && (bool)SoRunning.GetValue(so) ? "yes" : "no"));
+                sb.Append(" scenarios");
+                if (so.activeScenarios == null) sb.Append(" none");
+                else foreach (var sc in so.activeScenarios)
+                {
+                    if (sc == null) { sb.Append(" ?"); continue; }
+                    var name = sc.GetType().Name.Replace("Scenario", "");
+                    bool done = sc.objective != null && sc.objective.isCompleted;
+                    sb.Append(" " + name + "@" + (sc.spawn != null ? Array.IndexOf(ActorManager.instance.spawnPoints, sc.spawn).ToString() : "?")
+                        + (done ? ":done" : ":open") + (sc.detected ? ":detected" : ""));
+                }
+                if (so.activeObjectives != null)
+                {
+                    int d = 0; foreach (var o in so.activeObjectives) if (o != null && o.objective != null && o.objective.isCompleted) d++;
+                    sb.Append(" objectives " + d + "/" + so.activeObjectives.Count);
+                }
+                sb.Append(" exfil " + (SoExfil != null && (bool)SoExfil.GetValue(so) ? "yes" : "no"));
+                if (so.attackerActors != null)
+                {
+                    int alive = 0; foreach (var a in so.attackerActors) if (a != null && !a.dead) alive++;
+                    sb.Append(" attackers alive " + alive + "/" + so.attackerActors.Length);
+                }
+                return sb.ToString();
+            }
+            catch (Exception e) { return "specops ? (" + e.Message + ")"; }
+        }
+
         // Gate E evidence: vehicles this copy knows and drives (owns), and where its own player sits.
         public static string Vehicles()
         {
