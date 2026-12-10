@@ -115,6 +115,17 @@ static class HandshakeTests
         g.ReceiveLobby("map", "Dunes"); g.ReceiveLobby("owner", me.ToString());
         T(g.Get("map") == "Dunes" && g.Get("owner") == g.OtherId.ToString(), "guest owner rewritten to the other id");
         T(g.Get("missing") == "" && g.Get(null) == "", "missing key is empty like Steam");
+
+        // COOP-00: two Steam accounts. The connection's real SteamID replaces the derived one; same id or 0 keeps it.
+        const ulong guestReal = 76561198000001234UL;
+        var coopHost = new DevLobbyStore(); coopHost.Reset(true, me); coopHost.OtherJoined("guest", guestReal);
+        T(coopHost.OtherId == guestReal && coopHost.OtherIsRealAccount && coopHost.MemberAt(1) == guestReal, "host uses the guest's real account id");
+        var coopGuest = new DevLobbyStore(); coopGuest.Reset(false, guestReal); coopGuest.OtherJoined("host", me); coopGuest.ReceiveLobby("owner", me.ToString());
+        T(coopGuest.Owner == me && coopGuest.Get("owner") == me.ToString() && coopGuest.MemberAt(0) == me, "guest sees the host's real id as owner");
+        var coopSame = new DevLobbyStore(); coopSame.Reset(true, me); coopSame.OtherJoined("guest", me);
+        T(coopSame.OtherId == DevLobbyStore.OtherOf(me) && !coopSame.OtherIsRealAccount, "same account keeps the derived id");
+        var coopNoId = new DevLobbyStore(); coopNoId.Reset(true, me); coopNoId.OtherJoined("guest", 0);
+        T(coopNoId.OtherId == DevLobbyStore.OtherOf(me), "no Steam identity keeps the derived id");
         T(g.SetSelf("loaded", "yes") && !g.SetSelf("loaded", "yes"), "member data sent only on change");
         h.ReceiveMember("loaded", "yes");
         T(h.GetMember(h.OtherId, "loaded") == "yes" && h.GetMember(me, "loaded") == "", "host reads guest member data by the other id");

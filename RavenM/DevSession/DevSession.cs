@@ -26,13 +26,14 @@ namespace RavenM.DevSession
         public string LastError = "";
 
         ConfigEntry<bool> cfgEnabled, cfgBindLan, cfgAllowWithoutAuth;
-        ConfigEntry<int> cfgPort;
+        ConfigEntry<int> cfgPort, cfgFakeRtt;
+        ConfigEntry<float> cfgFakeLoss;
         ConfigEntry<string> cfgAddress;
 
         HSteamListenSocket listen = HSteamListenSocket.Invalid;
         HSteamNetPollGroup poll = HSteamNetPollGroup.Invalid;
         HSteamNetConnection toHost = HSteamNetConnection.Invalid;          // guest side
-        class Peer { public HSteamNetConnection Conn; public bool Welcomed; public float Since; public byte Id; public string Name = ""; public float LastHeard, LastPing; public int RttMs = -1; }
+        class Peer { public HSteamNetConnection Conn; public bool Welcomed; public float Since; public byte Id; public string Name = ""; public ulong SteamId; public float LastHeard, LastPing; public int RttMs = -1; }
         readonly List<Peer> peers = new List<Peer>();                    // host side
         Callback<SteamNetConnectionStatusChangedCallback_t> statusCb;
 
@@ -51,6 +52,25 @@ namespace RavenM.DevSession
         public bool BindLan { get { return cfgBindLan.Value; } }
         public string HostAddress { get { return cfgAddress.Value; } }
         public string GuestName { get { var p = peers.Find(x => x.Welcomed); return p != null ? p.Name : null; } }
+        public ulong GuestSteamId { get { var p = peers.Find(x => x.Welcomed); return p != null ? p.SteamId : 0; } }
+        public ulong HostSteamId { get { return hostSteamId; } }
+        ulong hostSteamId;
+
+        // The remote end's SteamID as the connection authenticated it (0 = no Steam identity, e.g. an IP-only peer).
+        static ulong RemoteSteamId(HSteamNetConnection c)
+        {
+            try
+            {
+                SteamNetConnectionInfo_t info;
+                if (!SteamNetworkingSockets.GetConnectionInfo(c, out info)) return 0;
+                var id = info.m_identityRemote.GetSteamID();
+                return id.IsValid() ? id.m_SteamID : 0;
+            }
+            catch { return 0; }
+        }
+
+        // Last 4 digits only: enough to tell two accounts apart in a shared log.
+        public static string ShortId(ulong id) { if (id == 0) return "none"; var s = id.ToString(); return "..." + s.Substring(Math.Max(0, s.Length - 4)); }
 
         public void SendToOthers(DevMessage m)
         {
@@ -70,7 +90,75 @@ namespace RavenM.DevSession
             s.cfgBindLan = c.Bind("DevSession", "BindLan", false, "Host listens on all interfaces (LAN) instead of 127.0.0.1 only. Unauthenticated dev traffic: only on a trusted network.");
             s.cfgAddress = c.Bind("DevSession", "HostAddress", "127.0.0.1:27515", "Address the guest connects to.");
             s.cfgAllowWithoutAuth = c.Bind("DevSession", "AllowWithoutAuth", false, "Let IP connections skip Steam certificate auth (needed if two copies on one account fail to authenticate). Dev only.");
+            s.cfgFakeRtt = c.Bind("DevSession", "FakeExtraRttMs", 0, "COOP-00 test only: Steam networking adds this much round-trip delay (half each way) to every connection this copy makes. 0 = off. Applied when you press Host or Connect.");
+            s.cfgFakeLoss = c.Bind("DevSession", "FakeLossPercent", 0f, "COOP-00 test only: Steam networking drops this percentage of packets in each direction on this copy. 0 = off. Applied when you press Host or Connect.");
             s.addressField = s.cfgAddress.Value;
+        }
+
+        // COOP-00 latency/loss tests: Steam's own fake lag and loss (global, so the RavenM match connections made
+        // later get it too). Values are read again at each Host/Connect; 0 turns it off.
+        void ApplyNetSim()
+        {
+            int half = Math.Max(0, cfgFakeRtt.Value) / 2;
+            float loss = Mathf.Clamp(cfgFakeLoss.Value, 0f, 50f);
+            try
+            {
+                SetGlobalInt(4 /* FakePacketLag_Send */, half); SetGlobalInt(5 /* FakePacketLag_Recv */, half);
+                SetGlobalFloat(2 /* FakePacketLoss_Send */, loss); SetGlobalFloat(3 /* FakePacketLoss_Recv */, loss);
+                if (half > 0 || loss > 0) Log("Simulated network: +" + (half * 2) + " ms round trip, " + loss + "% loss each way");
+            }
+            catch (Exception e) { Log("Simulated network not applied: " + e.Message); }
+        }
+        public string NetSimText { get { return (cfgFakeRtt.Value <= 0 && cfgFakeLoss.Value <= 0f) ? "off" : "+" + cfgFakeRtt.Value + " ms rtt, " + cfgFakeLoss.Value + "% loss"; } }
+
+        static unsafe void SetGlobalFloat(int key, float value)
+        {
+            SteamNetworkingUtils.SetConfigValue((ESteamNetworkingConfigValue)key, ESteamNetworkingConfigScope.k_ESteamNetworkingConfig_Global, IntPtr.Zero,
+                ESteamNetworkingConfigDataType.k_ESteamNetworkingConfig_Float, (IntPtr)(&value));
+        }
+
+        // This computer's LAN IPv4 addresses, so the host can read out what the guest types.
+        public static string LanAddresses()
+        {
+            try
+            {
+                var list = new List<string>();
+                foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                    if (ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback) continue;
+                    foreach (var a in ni.GetIPProperties().UnicastAddresses)
+                        if (a.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !System.Net.IPAddress.IsLoopback(a.Address))
+                            list.Add(a.Address.ToString());
+                }
+                return list.Count > 0 ? string.Join(", ", list.ToArray()) : "none found";
+            }
+            catch (Exception e) { return "unknown (" + e.Message + ")"; }
+        }
+
+        // Steam's live view of one connection: ping, delivered fraction each way (1 = no loss), bytes/s, queue.
+        static string LinkStats(HSteamNetConnection c)
+        {
+            if (c == HSteamNetConnection.Invalid) return "-";
+            try
+            {
+                var st = new SteamNetConnectionRealTimeStatus_t(); var lanes = new SteamNetConnectionRealTimeLaneStatus_t();
+                if (SteamNetworkingSockets.GetConnectionRealTimeStatus(c, ref st, 0, ref lanes) != EResult.k_EResultOK) return "no status";
+                return "ping " + st.m_nPing + " quality_local " + Math.Round(st.m_flConnectionQualityLocal, 3) + " quality_remote " + Math.Round(st.m_flConnectionQualityRemote, 3)
+                    + " out_Bps " + Math.Round(st.m_flOutBytesPerSec) + " in_Bps " + Math.Round(st.m_flInBytesPerSec) + " queue_us " + (long)st.m_usecQueueTime;
+            }
+            catch (Exception e) { return "error " + e.Message; }
+        }
+
+        HSteamNetConnection ControlConn() { return IsHost ? (peers.Exists(x => x.Welcomed) ? peers.Find(x => x.Welcomed).Conn : HSteamNetConnection.Invalid) : toHost; }
+        static HSteamNetConnection MatchConn()
+        {
+            var net = IngameNetManager.instance;
+            if (net == null) return HSteamNetConnection.Invalid;
+            if (!net.IsHost) return net.C2SConnection;
+            var me = net.C2SConnection;
+            foreach (var c in net.ServerConnections) if (c != me) return c;   // the guest's match connection, not the host's self-connection
+            return HSteamNetConnection.Invalid;
         }
 
         // IngameNetManager.OnConnectionStatus calls this first and ignores what we own.
@@ -151,7 +239,7 @@ namespace RavenM.DevSession
             if (Current != State.Off && Current != State.Failed) return;
             try
             {
-                EnsureCallback();
+                EnsureCallback(); ApplyNetSim();
                 var addr = new SteamNetworkingIPAddr();
                 addr.Clear();
                 if (!cfgBindLan.Value) addr.SetIPv4(0x7F000001, (ushort)cfgPort.Value);   // 127.0.0.1
@@ -175,7 +263,7 @@ namespace RavenM.DevSession
             if (addr.m_port == 0) addr.m_port = (ushort)cfgPort.Value;
             try
             {
-                EnsureCallback();
+                EnsureCallback(); ApplyNetSim();
                 cfgAddress.Value = address;
                 IsHost = false; msgsIn = msgsOut = dropped = 0; LastError = ""; rttMs = -1;
                 toHost = SteamNetworkingSockets.ConnectByIPAddress(ref addr, 0, null);
@@ -320,11 +408,11 @@ namespace RavenM.DevSession
                     int welcomed = peers.FindAll(x => x.Welcomed).Count;
                     var reason = Handshake.Check(m, Me(), welcomed, MaxGuests);
                     if (reason != null) { Reject(p, reason); return; }
-                    p.Welcomed = true; p.Id = (byte)(welcomed + 1); p.Name = m.Info.Name;
+                    p.Welcomed = true; p.Id = (byte)(welcomed + 1); p.Name = m.Info.Name; p.SteamId = RemoteSteamId(conn);
                     Send(conn, Handshake.Encode(new DevMessage { Type = DevMsg.Welcome, SessionId = sessionId, PeerId = p.Id, Info = Me() }));
-                    Log("Welcomed " + p.Name + " as peer " + p.Id);
+                    Log("Welcomed " + p.Name + " as peer " + p.Id + " (steam " + ShortId(p.SteamId) + ", me " + ShortId(SteamUser.GetSteamID().m_SteamID) + ")");
                     SetState(State.Connected);
-                    DevLobby.OnGuestWelcomed(p.Name);
+                    DevLobby.OnGuestWelcomed(p.Name, p.SteamId);
                     return;
                 }
                 if (m.Type == DevMsg.Ping) Send(conn, Handshake.Encode(new DevMessage { Type = DevMsg.Pong, SessionId = m.SessionId, Stamp = m.Stamp }));
@@ -365,8 +453,9 @@ namespace RavenM.DevSession
                     case DevMsg.Welcome:
                         if (Current != State.Handshaking) { dropped++; return; }
                         sessionId = m.SessionId; myPeerId = m.PeerId; hostName = m.Info != null ? m.Info.Name : "";
+                        hostSteamId = RemoteSteamId(toHost);
                         SetState(State.Connected); lastPing = 0;
-                        Log("Joined session " + sessionId.ToString("X8") + " as peer " + myPeerId + " (host " + hostName + ")");
+                        Log("Joined session " + sessionId.ToString("X8") + " as peer " + myPeerId + " (host " + hostName + ", steam " + ShortId(hostSteamId) + ", me " + ShortId(SteamUser.GetSteamID().m_SteamID) + ")");
                         break;
                     case DevMsg.Reject:
                         LastError = "Rejected: " + m.Reason; Teardown(); SetState(State.Failed, LastError); break;
@@ -446,6 +535,8 @@ namespace RavenM.DevSession
             GUILayout.Label("State: " + Current + (IsHost && Current != State.Off ? " (host)" : Current != State.Off && Current != State.Failed ? " (guest)" : ""));
             if (sessionId != 0) GUILayout.Label("Session " + sessionId.ToString("X8") + (IsHost ? "  ·  guests " + peers.FindAll(x => x.Welcomed).Count + "/" + MaxGuests : "  ·  peer " + myPeerId + "  ·  host " + hostName));
             if (Current == State.Connected) GUILayout.Label("Round trip: " + RttText() + "  ·  Steam ping " + SteamPing() + " ms");
+            if (IsHost && Current != State.Off && Current != State.Failed && cfgBindLan.Value) GUILayout.Label("Guest connects to: " + LanAddresses() + " (port " + cfgPort.Value + ")");
+            if (cfgFakeRtt.Value > 0 || cfgFakeLoss.Value > 0f) GUILayout.Label("Simulated network: " + NetSimText);
             GUILayout.Label("Messages in " + msgsIn + "  ·  out " + msgsOut + "  ·  dropped " + dropped);
             if (!string.IsNullOrEmpty(LastError)) GUILayout.Label("Last: " + LastError);
             Content.ContentGate.DrawPanel();
@@ -524,7 +615,13 @@ namespace RavenM.DevSession
             sb.AppendLine("state " + Current + " role " + (IsHost ? "host" : "guest") + " session " + sessionId.ToString("X8") + " peer " + myPeerId);
             sb.AppendLine("protocol " + Handshake.Protocol + " ravenm " + me.RavenMBuild + " reloaded " + (me.ReloadedVersion == "" ? "(none)" : me.ReloadedVersion) + " game " + me.GameBuild);
             sb.AppendLine("guests " + peers.FindAll(x => x.Welcomed).Count + " rtt_ms " + Rtt() + " steam_ping_ms " + SteamPing() + " in " + msgsIn + " out " + msgsOut + " dropped " + dropped);
-            sb.AppendLine("bind_lan " + cfgBindLan.Value + " allow_without_auth " + cfgAllowWithoutAuth.Value);
+            sb.AppendLine("bind_lan " + cfgBindLan.Value + " allow_without_auth " + cfgAllowWithoutAuth.Value + " transport direct-ip port " + cfgPort.Value + "/" + (cfgPort.Value + 1)
+                + (IsHost ? "" : " host_address " + cfgAddress.Value) + " lan_ipv4 " + LanAddresses() + " net_sim " + NetSimText);
+            ulong selfSteam = 0; try { selfSteam = SteamUser.GetSteamID().m_SteamID; } catch { }
+            ulong peerSteam = IsHost ? GuestSteamId : hostSteamId;
+            sb.AppendLine("identity me " + ShortId(selfSteam) + " (" + me.Name + ") peer " + ShortId(peerSteam) + " (" + (IsHost ? (GuestName ?? "-") : hostName) + ")"
+                + (peerSteam == 0 ? "" : peerSteam == selfSteam ? " SAME ACCOUNT" : " distinct accounts") + " lobby_other " + ShortId(DevLobby.Store.OtherId) + (DevLobby.Store.OtherIsRealAccount ? " (real)" : " (derived)"));
+            sb.AppendLine("link control " + LinkStats(ControlConn()) + " | match " + LinkStats(MatchConn()));
             sb.AppendLine(MatchFacts.Line());
             sb.AppendLine(MatchFacts.Vehicles());
             var specOpsLine = MatchFacts.SpecOps(); if (specOpsLine != null) sb.AppendLine(specOpsLine);

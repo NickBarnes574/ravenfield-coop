@@ -29,7 +29,7 @@ namespace RavenM.DevSession
         {
             if (Active) return;
             Store.Reset(true, SteamUser.GetSteamID().m_SteamID);
-            if (DevSession.instance != null && DevSession.instance.GuestName != null) Store.OtherJoined(DevSession.instance.GuestName);
+            if (DevSession.instance != null && DevSession.instance.GuestName != null) Store.OtherJoined(DevSession.instance.GuestName, DevSession.instance.GuestSteamId);
             Enter(true);
             DevSession.instance.SendToOthers(new DevMessage { Type = DevMsg.LobbyOpen, SessionId = DevSession.instance.SessionId });
         }
@@ -48,7 +48,7 @@ namespace RavenM.DevSession
             }
             deferredHost = null;
             Store.Reset(false, SteamUser.GetSteamID().m_SteamID);
-            Store.OtherJoined(hostName);
+            Store.OtherJoined(hostName, DevSession.instance != null ? DevSession.instance.HostSteamId : 0);
             foreach (var kv in pending) Store.ReceiveLobby(kv.Key, kv.Value);
             foreach (var kv in pendingMember) Store.ReceiveMember(kv.Key, kv.Value);
             pending.Clear(); pendingMember.Clear();
@@ -110,9 +110,9 @@ namespace RavenM.DevSession
         }
 
         // ---------- dev session traffic ----------
-        public static void OnGuestWelcomed(string name)
+        public static void OnGuestWelcomed(string name, ulong steamId)
         {
-            Store.OtherJoined(name);
+            Store.OtherJoined(name, steamId);
             if (!Active) return;
             foreach (var kv in Store.All) DevSession.instance.SendToOthers(new DevMessage { Type = DevMsg.LobbyData, Key = kv.Key, Value = kv.Value });
             foreach (var kv in Store.SelfAll) DevSession.instance.SendToOthers(new DevMessage { Type = DevMsg.MemberData, Key = kv.Key, Value = kv.Value });
