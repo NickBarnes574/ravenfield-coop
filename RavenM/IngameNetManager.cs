@@ -538,6 +538,8 @@ namespace RavenM
 
         public HSteamNetConnection C2SConnection;
 
+        static readonly System.Reflection.MethodInfo DestructibleDie = typeof(Destructible).GetMethod("Die", BindingFlags.Instance | BindingFlags.NonPublic);
+
         /// Server owned
         public HSteamListenSocket ServerSocket;
 
@@ -2341,7 +2343,11 @@ namespace RavenM
 
                                             if (!destructible.isDead && destructiblePacket.States[i])
                                             {
-                                                destructible.Shatter(null);
+                                                // Fork fix (Gate B): EA40's Shatter(projectile) dereferences the projectile, so
+                                                // Shatter(null) threw and dropped the rest of that frame's packets. Die is what it ends in.
+                                                var info = new DamageInfo(DamageInfo.DamageSourceType.ProjectileShatter, null, null);
+                                                info.point = destructible.transform.position;
+                                                try { DestructibleDie.Invoke(destructible, new object[] { info }); } catch (Exception e) { Plugin.logger.LogWarning("Destructible break: " + e.InnerException?.Message); }
                                             }
 
                                         }
