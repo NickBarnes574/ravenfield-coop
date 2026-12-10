@@ -507,6 +507,8 @@ namespace RavenM.DevSession
             sb.AppendLine("guests " + peers.FindAll(x => x.Welcomed).Count + " rtt_ms " + Rtt() + " steam_ping_ms " + SteamPing() + " in " + msgsIn + " out " + msgsOut + " dropped " + dropped);
             sb.AppendLine("bind_lan " + cfgBindLan.Value + " allow_without_auth " + cfgAllowWithoutAuth.Value);
             sb.AppendLine(MatchFacts.Line());
+            sb.AppendLine("state packets sent " + IngameNetManager.StateSent + " received " + IngameNetManager.StateReceived
+                + " (mode " + LobbySystem.ActiveMode() + ", name '" + (GameModeBase.activeGameMode != null ? GameModeBase.activeGameMode.gameModeName : "-") + "')");
             sb.AppendLine("combat " + RavenM.Combat.HitAuthority.Summary() + (RavenM.Combat.HitAuthority.Enabled ? "" : " (host validated hits OFF)"));
             sb.AppendLine("lobby " + (DevLobby.Active ? "open" : "closed") + " members " + DevLobby.Store.MemberCount + " started " + DevLobby.Store.Get("started") + " guest_loaded " + DevLobby.Store.GetMember(DevLobby.Store.OtherId, "loaded"));
             sb.AppendLine("last " + LastError);

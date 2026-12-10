@@ -1766,7 +1766,8 @@ namespace RavenM
                                 break;
                             case PacketType.GameStateUpdate:
                                 {
-                                    switch (LobbySystem.instance.GetGameMode(GameModeBase.activeGameMode.gameModeName))
+                                    StateReceived++;
+                                    switch (LobbySystem.ActiveMode())
                                     {
                                         case BuiltInGameMode.Battle:
                                             {
@@ -2058,7 +2059,7 @@ namespace RavenM
                                 {
                                     var flarePacket = dataStream.ReadFireFlarePacket();
 
-                                    if (LobbySystem.instance.GetGameMode(GameModeBase.activeGameMode.gameModeName)
+                                    if (LobbySystem.ActiveMode()
                                         != BuiltInGameMode.SpecOps)
                                     {
                                         Plugin.logger.LogError("Attempted to fire flare while not in spec ops.");
@@ -2578,6 +2579,9 @@ namespace RavenM
             }
         }
 
+        /// <summary>Gate D diagnostics: game state packets this copy sent / received this session.</summary>
+        public static int StateSent, StateReceived;
+
         public void SendGameState()
         {
             if (!IsHost)
@@ -2588,7 +2592,7 @@ namespace RavenM
 
             byte[] data = null;
 
-            switch (LobbySystem.instance.GetGameMode(GameModeBase.activeGameMode.gameModeName))
+            switch (LobbySystem.ActiveMode())
             {
                 case BuiltInGameMode.Battle:
                     {
@@ -2801,6 +2805,7 @@ namespace RavenM
             if (data == null)
                 return;
 
+            StateSent++;
             SendPacketToServer(data, PacketType.GameStateUpdate, Constants.k_nSteamNetworkingSend_Unreliable);
         }
         

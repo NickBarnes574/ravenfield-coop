@@ -609,6 +609,25 @@ namespace RavenM
             return BuiltInGameMode.None;
         }
 
+        /// <summary>
+        /// Gate D: which built-in mode is running, by the mode object's type. RavenM upstream matched
+        /// gameModeName (a prefab string) against English names; on EA40 that never matched Battle, so the host
+        /// never sent ticket/battalion state and guests never saw the score or the end of the match.
+        /// </summary>
+        public static BuiltInGameMode ActiveMode()
+        {
+            var m = GameModeBase.activeGameMode;
+            if (m == null) return BuiltInGameMode.None;
+            if (m is BattleMode) return BuiltInGameMode.Battle;
+            if (m is DominationMode) return BuiltInGameMode.Domination;
+            if (m is PointMatch) return BuiltInGameMode.PointMatch;
+            if (m is SkirmishMode) return BuiltInGameMode.Skirmish;
+            if (m is SpecOpsMode) return BuiltInGameMode.SpecOps;
+            if (m is SpookOpsMode) return BuiltInGameMode.Haunted;
+            if (m is TestMode) return BuiltInGameMode.Test;
+            return BuiltInGameMode.None;
+        }
+
         public GameModeInfo GetGameModeInfo(BuiltInGameMode mode, bool isOfficial = true)
         {
             return GameManager.GetBuiltInGameModeByName(
