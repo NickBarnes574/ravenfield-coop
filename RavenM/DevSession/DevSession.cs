@@ -119,6 +119,7 @@ namespace RavenM.DevSession
         // to BepInEx/DevSession/devsession-<host|guest>.log (own file per role: both copies share the game folder
         // and LogOutput.log) on every state change, lobby event and every 10 s while connected.
         string lastRole = "idle"; float lastSnapshot;
+        string botStatus;
         public void Snapshot(string reason)
         {
             try
@@ -462,6 +463,15 @@ namespace RavenM.DevSession
                 GUILayout.Label("Match lobby: " + (DevLobby.Active ? "open" + (IsHost ? "  ·  guest loaded: " + (DevLobby.Store.GetMember(DevLobby.Store.OtherId, "loaded") == "yes" ? "yes" : "not yet") : "  ·  follows the host's match") : "closed"));
                 if (IsHost && GUILayout.Button(DevLobby.Active ? "Close match lobby" : "Open match lobby"))
                 { try { if (DevLobby.Active) DevLobby.Close(true); else DevLobby.OpenAsHost(); } catch (Exception e) { Log("Lobby: " + e); LastError = "Lobby: " + e.Message; } }
+            }
+            // Dev test helper: bring an enemy bot in front of a player (host, in a shared match).
+            if (IsHost && Current == State.Connected && DevLobby.Active && IngameNetManager.instance != null && IngameNetManager.instance.IsHost && GameManager.IsIngame(out _))
+            {
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Enemy bot to me")) { botStatus = TestBots.BringEnemy(ActorManager.instance.player, 20f); Log(botStatus); }
+                if (GUILayout.Button("Enemy bot to guest")) { botStatus = TestBots.BringEnemy(TestBots.Guest(), 20f); Log(botStatus); }
+                GUILayout.EndHorizontal();
+                if (!string.IsNullOrEmpty(botStatus)) GUILayout.Label(botStatus);
             }
             if (GUILayout.Button("Copy diagnostics")) { GUIUtility.systemCopyBuffer = Diagnostics(); Log("Diagnostics copied"); Snapshot("copy button"); }
             GUILayout.Label(DevLobby.Active ? "Host: pick a vanilla map and start from Instant Action." : "No match is shared until the host opens the match lobby.");
