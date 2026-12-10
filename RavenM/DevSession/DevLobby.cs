@@ -140,10 +140,18 @@ namespace RavenM.DevSession
         // already checked its build), so the Steam lobby membership check does not apply.
         public static bool IsGameSocket(HSteamListenSocket sock) { return Active && sock != HSteamListenSocket.Invalid && sock == gameSocket; }
 
-        public static HSteamNetConnection ConnectGame()
+        // Gate B run 7: the host crashed natively inside steamclient a few seconds after RavenM re-created its
+        // P2P listen socket and connected to itself over Steam's relay (Replay, and quit to menu in run 4), with
+        // two game processes on one Steam account. In a dev lobby the host now uses no Steam P2P at all: its own
+        // client connects to the match socket over loopback, and the match socket is RavenM's server socket.
+        public static HSteamNetConnection ConnectSelf() { return ConnectGame("127.0.0.1"); }
+
+        public static HSteamNetConnection ConnectGame() { return ConnectGame(DevSession.instance.HostAddress); }
+
+        static HSteamNetConnection ConnectGame(string host)
         {
             var addr = new SteamNetworkingIPAddr();
-            if (!addr.ParseString(DevSession.instance.HostAddress)) { Log("Bad host address " + DevSession.instance.HostAddress); return HSteamNetConnection.Invalid; }
+            if (!addr.ParseString(host)) { Log("Bad host address " + host); return HSteamNetConnection.Invalid; }
             if (addr.m_port == 0) addr.m_port = (ushort)DevSession.instance.Port;
             addr.m_port = (ushort)(addr.m_port + 1);
             var timeout = new SteamNetworkingConfigValue_t
@@ -239,7 +247,22 @@ namespace RavenM.DevSession
         // at ReturnToMenu (quit, and Restart). Hypothesis, not proven: closing/reopening the IP listen socket per match.
         // The socket now opens once per lobby and stays until the lobby closes.
         [HarmonyPatch(typeof(IngameNetManager), nameof(IngameNetManager.OpenRelay))]
-        static class Relay { static void Postfix() { if (Active && Store.IsHost && gameSocket == HSteamListenSocket.Invalid) OpenGameSocket(); } }
+        static class Relay
+        {
+            static bool Prefix(IngameNetManager __instance)
+            {
+                if (!Active || !Store.IsHost) return true;
+                if (gameSocket == HSteamListenSocket.Invalid) OpenGameSocket();
+                Log("Match server on the dev match socket (no Steam P2P)");
+                __instance.ServerConnections.Clear();
+                __instance.ConnectionGuidMap.Clear();
+                __instance.GuidActorOwnership.Clear();
+                __instance.ServerSocket = gameSocket;
+                __instance.PollGroup = SteamNetworkingSockets.CreatePollGroup();
+                __instance.IsHost = true;
+                return false;
+            }
+        }
 
         [HarmonyPatch(typeof(IngameNetManager), "ConnectP2P")]
         static class GuestConnect

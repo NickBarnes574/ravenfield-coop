@@ -31,7 +31,8 @@ namespace RavenM
             Plugin.logger.LogInfo($"Close connection as ReturnToMenu()");
             SteamNetworkingSockets.CloseConnection(IngameNetManager.instance.C2SConnection, 0, string.Empty, false);
 
-            if (IngameNetManager.instance.IsHost)
+            // The dev match socket stays open for the dev lobby's life (DevLobby closes it).
+            if (IngameNetManager.instance.IsHost && !RavenM.DevSession.DevLobby.IsGameSocket(IngameNetManager.instance.ServerSocket))
                 SteamNetworkingSockets.CloseListenSocket(IngameNetManager.instance.ServerSocket);
 
             IngameNetManager.instance.ResetState();
@@ -985,7 +986,8 @@ namespace RavenM
 
             iden.SetSteamID(SteamUser.GetSteamID());
 
-            C2SConnection = SteamNetworkingSockets.ConnectP2P(ref iden, 0, 0, null);
+            C2SConnection = RavenM.DevSession.DevLobby.Active ? RavenM.DevSession.DevLobby.ConnectSelf()
+                : SteamNetworkingSockets.ConnectP2P(ref iden, 0, 0, null);
         }
 
         public void StartAsClient(CSteamID host)
@@ -2364,7 +2366,11 @@ namespace RavenM
                                     if (destructible == null || destructible.isDead)
                                         break;
                                     //reflection only
-                                    try { Traverse.Create(destructible).Method("Die", new DamageInfo()).GetValue(); } finally { }
+                                    // Fork fix (Gate B run 7): Die(new DamageInfo()) threw inside the game on EA40 and, uncaught, dropped the
+                                    // rest of that frame's packets. Same call as the shatter path, with a real damage info, and caught.
+                                    var dieInfo = new DamageInfo(DamageInfo.DamageSourceType.ProjectileShatter, null, null);
+                                    dieInfo.point = destructible.transform.position;
+                                    try { DestructibleDie.Invoke(destructible, new object[] { dieInfo }); } catch (Exception e) { Plugin.logger.LogWarning("Destructible destroy: " + e.InnerException?.Message); }
                                 }
                                 break;
                             case PacketType.ChatCommand:

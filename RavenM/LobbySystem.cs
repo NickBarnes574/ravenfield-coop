@@ -1000,14 +1000,28 @@ namespace RavenM
                     // Fork fix (Gate B test 7): skip the full content reload when the enabled mods already are the
                     // host's set. Each reload grows the game's memory by GBs; two copies on one machine ran out of
                     // memory, Steam was killed and the host crashed. Leaving the lobby then needs no reload either.
+                    // Compare ACTIVE mods, as the host builds its list from GetActiveMods (run 7: a mod enabled but not
+                    // active, with no title, made every join reload).
                     bool same = true;
-                    foreach (var mod in ModManager.instance.mods)
-                        if (mod.enabled != ServerMods.Contains(mod.workshopItemId))
+                    var active = new HashSet<PublishedFileId_t>();
+                    foreach (var mod in ModManager.instance.GetActiveMods())
+                    {
+                        active.Add(mod.workshopItemId);
+                        if (!ServerMods.Contains(mod.workshopItemId))
                         {
                             same = false;
-                            Plugin.logger.LogInfo("Content reload needed: " + mod.workshopItemId + " " + mod.title + " enabled here " + mod.enabled + ", host " + ServerMods.Contains(mod.workshopItemId));
+                            Plugin.logger.LogInfo("Content reload needed: " + mod.workshopItemId + " " + mod.title + " active here, not on the host");
                             break;
                         }
+                    }
+                    if (same)
+                        foreach (var id in ServerMods)
+                            if (!active.Contains(id))
+                            {
+                                same = false;
+                                Plugin.logger.LogInfo("Content reload needed: " + id + " active on the host, not here");
+                                break;
+                            }
                     if (same)
                     {
                         Plugin.logger.LogInfo("Server mods match the loaded mods; no content reload.");
