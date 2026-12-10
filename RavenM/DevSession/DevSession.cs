@@ -276,6 +276,7 @@ namespace RavenM.DevSession
             float now = Time.unscaledTime;
             if (Current == State.Connected && now - lastSnapshot > 10f) Snapshot("periodic");
             if (IsHost) PumpHost(now); else PumpGuest(now);
+            try { DevLobby.Tick(); } catch (Exception e) { Log("Lobby: " + e.Message); }
         }
 
         int Receive(Func<IntPtr[], int, int> recv, Action<HSteamNetConnection, byte[]> handle)

@@ -38,12 +38,31 @@ namespace RavenM.DevSession
         public static void OpenAsGuest(string hostName)
         {
             if (Active) return;
+            // Run 10: a guest still in a level (it reconnected the dev session mid-match) ran OnLobbyEnter there,
+            // which opens a main menu page and threw. Go back to the menu first and join from there (Tick).
+            if (GameManager.instance != null && !GameManager.IsInMainMenu())
+            {
+                if (deferredHost == null) { Log("Joining after returning to the menu"); if (GameManager.IsIngame(out _)) GameManager.ReturnToMenu(); }
+                deferredHost = hostName; deferredSince = Time.unscaledTime;
+                return;
+            }
+            deferredHost = null;
             Store.Reset(false, SteamUser.GetSteamID().m_SteamID);
             Store.OtherJoined(hostName);
             foreach (var kv in pending) Store.ReceiveLobby(kv.Key, kv.Value);
             foreach (var kv in pendingMember) Store.ReceiveMember(kv.Key, kv.Value);
             pending.Clear(); pendingMember.Clear();
             Enter(false);
+        }
+
+        static string deferredHost; static float deferredSince;
+
+        // Called every frame by DevSession.
+        public static void Tick()
+        {
+            if (deferredHost == null || Active) { deferredHost = null; return; }
+            if (DevSession.instance == null || DevSession.instance.Current != DevSession.State.Connected) { deferredHost = null; return; }
+            if (GameManager.IsInMainMenu() && !GameManager.IsInLoadingScreen() && Time.unscaledTime - deferredSince > 1f) OpenAsGuest(deferredHost);
         }
 
         // The guest gets the host's data before LobbyOpen; it is applied once the guest's store is reset for the lobby.
@@ -71,6 +90,8 @@ namespace RavenM.DevSession
         public static void Close(bool tellOthers)
         {
             if (!Active) return;
+            deferredHost = null;
+            bool guestInMatch = !Store.IsHost && IngameNetManager.instance != null && IngameNetManager.instance.IsClient && GameManager.IsIngame(out _);
             if (tellOthers && DevSession.instance != null) DevSession.instance.SendToOthers(new DevMessage { Type = DevMsg.LobbyClose, SessionId = DevSession.instance.SessionId });
             leaving = true;
             try { SteamMatchmaking.LeaveLobby(LobbyId); }   // runs RavenM's leave cleanup (OnLobbyLeavePatch); our prefix skips Steam
@@ -79,6 +100,8 @@ namespace RavenM.DevSession
             pending.Clear(); pendingMember.Clear();
             CloseGameSocket();
             Log("Closed the dev match lobby");
+            // Run 10: a guest left in the level after the lobby closed kept retrying its dead match connection.
+            if (guestInMatch) { Log("Lobby closed: leaving the match"); GameManager.ReturnToMenu(); }
             if (DevSession.instance != null) DevSession.instance.Snapshot("lobby closed");
         }
 

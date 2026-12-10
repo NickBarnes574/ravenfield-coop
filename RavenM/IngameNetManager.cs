@@ -690,7 +690,7 @@ namespace RavenM
                 _showSpecificOutbound = !_showSpecificOutbound;
 
             if (GameManager.instance != null && GameManager.IsIngame(out _) && !isConnectedToServer && Settings.forceRepeatConnecting.Value && Time.time - whenStartConnecting > 23
-                && !(RavenM.DevSession.DevLobby.Active && (IsHost || !IsClient)))   // dev guest: only after StartAsClient (run 9: duplicate connection)   // Gate B run 8: the dev host's own connection is made by StartAsServer
+                && IsClient && !(RavenM.DevSession.DevLobby.Active && IsHost))   // only in a network match (run 10: a solo match after the dev lobby retried, then went to the menu)   // Gate B run 8: the dev host's own connection is made by StartAsServer
             {
                 StartCoroutine(RepeatTryConnect());
                 Plugin.logger.LogInfo("Re-connecting for timeout in Update()");
