@@ -31,8 +31,15 @@ namespace RavenM
             Plugin.logger.LogInfo($"Close connection as ReturnToMenu()");
             SteamNetworkingSockets.CloseConnection(IngameNetManager.instance.C2SConnection, 0, string.Empty, false);
 
-            // The dev match socket stays open for the dev lobby's life (DevLobby closes it).
-            if (IngameNetManager.instance.IsHost && !RavenM.DevSession.DevLobby.IsGameSocket(IngameNetManager.instance.ServerSocket))
+            // The dev match socket stays open for the dev lobby's life (DevLobby closes it). Closing a listen socket is
+            // what normally ends the guests' connections (they then return to the menu and follow the next start),
+            // so in a dev lobby the host closes them itself (Gate B run 9: guest stayed in the level after Restart).
+            if (IngameNetManager.instance.IsHost && RavenM.DevSession.DevLobby.IsGameSocket(IngameNetManager.instance.ServerSocket))
+            {
+                foreach (var conn in IngameNetManager.instance.ServerConnections.ToArray())
+                    SteamNetworkingSockets.CloseConnection(conn, 0, "Host left the match", false);
+            }
+            else if (IngameNetManager.instance.IsHost)
                 SteamNetworkingSockets.CloseListenSocket(IngameNetManager.instance.ServerSocket);
 
             IngameNetManager.instance.ResetState();
@@ -683,7 +690,7 @@ namespace RavenM
                 _showSpecificOutbound = !_showSpecificOutbound;
 
             if (GameManager.instance != null && GameManager.IsIngame(out _) && !isConnectedToServer && Settings.forceRepeatConnecting.Value && Time.time - whenStartConnecting > 23
-                && !(IsHost && RavenM.DevSession.DevLobby.Active))   // Gate B run 8: the dev host's own connection is made by StartAsServer
+                && !(RavenM.DevSession.DevLobby.Active && (IsHost || !IsClient)))   // dev guest: only after StartAsClient (run 9: duplicate connection)   // Gate B run 8: the dev host's own connection is made by StartAsServer
             {
                 StartCoroutine(RepeatTryConnect());
                 Plugin.logger.LogInfo("Re-connecting for timeout in Update()");
