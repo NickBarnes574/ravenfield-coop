@@ -997,6 +997,19 @@ namespace RavenM
 
                 if (InLobby && LobbyDataReady && !IsLobbyOwner)
                 {
+                    // Fork fix (Gate B test 7): skip the full content reload when the enabled mods already are the
+                    // host's set. Each reload grows the game's memory by GBs; two copies on one machine ran out of
+                    // memory, Steam was killed and the host crashed. Leaving the lobby then needs no reload either.
+                    bool same = true;
+                    foreach (var mod in ModManager.instance.mods)
+                        if (mod.enabled != ServerMods.Contains(mod.workshopItemId)) { same = false; break; }
+                    if (same)
+                    {
+                        Plugin.logger.LogInfo("Server mods match the loaded mods; no content reload.");
+                        LoadedServerMods = false;
+                        SteamMatchmaking.SetLobbyMemberData(ActualLobbyID, "loaded", "yes");
+                        return;
+                    }
                     List<bool> oldState = new List<bool>();
 
                     foreach (var mod in ModManager.instance.mods)

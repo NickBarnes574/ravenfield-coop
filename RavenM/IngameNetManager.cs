@@ -1180,7 +1180,9 @@ namespace RavenM
 
                     case ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_ClosedByPeer:
                         Plugin.logger.LogInfo("Connection closed by peer for invaild hSock.");
-                        break;
+                        // Fork fix (Gate B test 6): a guest that quit cleanly left its soldier behind on the host,
+                        // because only ProblemDetectedLocally removed the connection's actors.
+                        goto case ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_ProblemDetectedLocally;
                     case ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_ProblemDetectedLocally:
                         Plugin.logger.LogInfo($"Killing connection from {info.m_identityRemote.GetSteamID()} for invaild hSock.");
                         SteamNetworkingSockets.CloseConnection(pCallback.m_hConn, 0, null, false);

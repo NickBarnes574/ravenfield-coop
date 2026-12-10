@@ -57,6 +57,7 @@ namespace RavenM.DevSession
             var ls = LobbySystem.instance;
             ls.InLobby = true;
             ls.IsLobbyOwner = host;
+            if (host) ls.MidgameJoin = true;   // Gate B test 6: a guest that left may rejoin a running match
             Active = true;
             // RavenM's own lobby entry (OnLobbyEnter): host writes owner/build/mods/started; guest reads them, checks
             // mods and reloads content with the host's mod set, then marks itself loaded.

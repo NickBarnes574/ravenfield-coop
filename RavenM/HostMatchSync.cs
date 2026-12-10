@@ -25,7 +25,7 @@ namespace RavenM
             if (parameters == null) return;
             if (parameters.gameMode != null)
                 foreach (var kv in ls.BuiltInGameModeDict)
-                    if (ls.GetGameModeInfo(kv.Key) == parameters.gameMode) { ls.currentGameMode = kv.Key; Put("gameMode", kv.Value); break; }
+                    if (kv.Key != BuiltInGameMode.None && ls.GetGameModeInfo(kv.Key) == parameters.gameMode) { ls.currentGameMode = kv.Key; Put("gameMode", kv.Value); break; }
             Put("nightMode", parameters.nightMode.ToString());
             var ints = parameters.configuration != null ? parameters.configuration.integers : null;
             if (ints == null) return;
