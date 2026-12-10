@@ -35,5 +35,6 @@
         RemoveActor,
         StartDetection,
         Trigger,
+        HitRequest,   // fork (Gate C): guest -> host only, never relayed
     }
 }

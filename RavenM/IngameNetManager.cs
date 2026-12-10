@@ -31,7 +31,15 @@ namespace RavenM
             Plugin.logger.LogInfo($"Close connection as ReturnToMenu()");
             SteamNetworkingSockets.CloseConnection(IngameNetManager.instance.C2SConnection, 0, string.Empty, false);
 
-            if (IngameNetManager.instance.IsHost)
+            // The dev match socket stays open for the dev lobby's life (DevLobby closes it). Closing a listen socket is
+            // what normally ends the guests' connections (they then return to the menu and follow the next start),
+            // so in a dev lobby the host closes them itself (Gate B run 9: guest stayed in the level after Restart).
+            if (IngameNetManager.instance.IsHost && RavenM.DevSession.DevLobby.IsGameSocket(IngameNetManager.instance.ServerSocket))
+            {
+                foreach (var conn in IngameNetManager.instance.ServerConnections.ToArray())
+                    SteamNetworkingSockets.CloseConnection(conn, 0, "Host left the match", false);
+            }
+            else if (IngameNetManager.instance.IsHost)
                 SteamNetworkingSockets.CloseListenSocket(IngameNetManager.instance.ServerSocket);
 
             IngameNetManager.instance.ResetState();
@@ -538,6 +546,8 @@ namespace RavenM
 
         public HSteamNetConnection C2SConnection;
 
+        static readonly System.Reflection.MethodInfo DestructibleDie = typeof(Destructible).GetMethod("Die", BindingFlags.Instance | BindingFlags.NonPublic);
+
         /// Server owned
         public HSteamListenSocket ServerSocket;
 
@@ -679,7 +689,8 @@ namespace RavenM
             if (Input.GetKeyDown(KeyCode.F7))
                 _showSpecificOutbound = !_showSpecificOutbound;
 
-            if (GameManager.instance != null && GameManager.IsIngame(out _) && !isConnectedToServer && Settings.forceRepeatConnecting.Value && Time.time - whenStartConnecting > 23)
+            if (GameManager.instance != null && GameManager.IsIngame(out _) && !isConnectedToServer && Settings.forceRepeatConnecting.Value && Time.time - whenStartConnecting > 23
+                && IsClient && !(RavenM.DevSession.DevLobby.Active && IsHost))   // only in a network match (run 10: a solo match after the dev lobby retried, then went to the menu)   // Gate B run 8: the dev host's own connection is made by StartAsServer
             {
                 StartCoroutine(RepeatTryConnect());
                 Plugin.logger.LogInfo("Re-connecting for timeout in Update()");
@@ -893,6 +904,102 @@ namespace RavenM
                 GUI.DrawTexture(new Rect(315f, Screen.height - 60f, 50f, 50f), MicTexture);
         }
 
+        /// <summary>
+        /// Host: forget a guest's match connection and remove every actor it owned (was inline in OnConnectionStatus).
+        /// Gate F: also called when the dev session sees the guest leave, because a guest that quits the game may
+        /// never close its match connection cleanly and its soldier stayed behind as an unhittable ghost.
+        /// </summary>
+        public void DropPeerConnection(HSteamNetConnection conn)
+        {
+                        // We destroy all the actors that were left behind.
+                        if (ServerConnections.Contains(conn))
+                        {
+                            ServerConnections.Remove(conn);
+
+                            if (!ConnectionGuidMap.ContainsKey(conn))
+                                return;
+
+                            var guid = ConnectionGuidMap[conn];
+
+                            if (!GuidActorOwnership.ContainsKey(guid))
+                                return;
+
+                            var actors = GuidActorOwnership[guid];
+                            GuidActorOwnership.Remove(guid);
+
+                            foreach (var id in actors)
+                            {
+                                if (!ClientActors.ContainsKey(id))
+                                    continue;
+
+                                var actor = ClientActors[id];
+
+                                var controller = actor.controller as NetActorController;
+
+                                if ((controller.Flags & (int)ActorStateFlags.AiControlled) == 0)
+                                {
+                                    var leaveMsg = $"{actor.name} has left the map.";
+
+                                    ChatManager.instance.AppendToChatLink(ChatManager.HASH_USER_NULL, leaveMsg);
+                                    /*
+                                    using MemoryStream memoryStream = new MemoryStream();
+                                    var chatPacket = new ChatPacket
+                                    {
+                                        Id = -1,
+                                        Message = leaveMsg,
+                                        TeamOnly = false,
+                                    };
+
+                                    using (var writer = new ProtocolWriter(memoryStream))
+                                    {
+                                        writer.Write(chatPacket);
+                                    }
+                                    byte[] data = memoryStream.ToArray();
+
+                                    RavenM.RSPatch.RavenscriptEventsManagerPatch.events.onPlayerDisconnect.Invoke(actor);
+                                    SendPacketToServer(data, PacketType.Chat, Constants.k_nSteamNetworkingSend_Reliable);
+                                    */
+                                }
+
+                                // Gate E (test 8): a guest who leaves while driving never sends LeaveSeat, and the
+                                // LeaveSeat prefix skips owned actors (we own it below), so the host never took the
+                                // vehicle back and could not drive it. Take it back here.
+                                if (IsHost && actor.IsSeated() && actor.seat != null && actor.seat.IsDriverSeat() && actor.seat.vehicle != null)
+                                {
+                                    var vguid = actor.seat.vehicle.GetComponent<GuidComponent>();
+                                    if (vguid != null)
+                                    {
+                                        OwnedVehicles.Add(vguid.guid);
+                                        actor.seat.vehicle.isInvulnerable = false;
+                                        Plugin.logger.LogInfo($"[Vehicle] {actor.name} left while driving {actor.seat.vehicle.name}: host takes it back");
+                                    }
+                                }
+
+                                {
+                                    // Assume ownership so that we are allowed to kill the actor,
+                                    // then release it so we don't try and send updates.
+                                    OwnedActors.Add(id);
+                                    DestroyActor(actor);
+                                    OwnedActors.Remove(id);
+
+                                    using MemoryStream memoryStream = new MemoryStream();
+                                    var removeActorPacket = new RemoveActorPacket()
+                                    {
+                                        Id = id,
+                                    };
+
+                                    using (var writer = new ProtocolWriter(memoryStream))
+                                    {
+                                        writer.Write(removeActorPacket);
+                                    }
+                                    byte[] data = memoryStream.ToArray();
+
+                                    SendPacketToServer(data, PacketType.RemoveActor, Constants.k_nSteamNetworkingSend_Reliable);
+                                }
+                            }
+                        }
+        }
+
         public void ResetState()
         {
             _ticker2 = 0f;
@@ -961,6 +1068,8 @@ namespace RavenM
         public void StartAsServer()
         {
             Plugin.logger.LogInfo("Starting server.");
+            Combat.HitAuthority.ResetMatch();
+            NoEndPatch.SeenAlive.Clear();
 
             IsHost = true;
 
@@ -983,12 +1092,15 @@ namespace RavenM
 
             iden.SetSteamID(SteamUser.GetSteamID());
 
-            C2SConnection = SteamNetworkingSockets.ConnectP2P(ref iden, 0, 0, null);
+            C2SConnection = RavenM.DevSession.DevLobby.Active ? RavenM.DevSession.DevLobby.ConnectSelf()
+                : SteamNetworkingSockets.ConnectP2P(ref iden, 0, 0, null);
         }
 
         public void StartAsClient(CSteamID host)
         {
             Plugin.logger.LogInfo("Starting client.");
+            Combat.HitAuthority.ResetMatch();
+            NoEndPatch.SeenAlive.Clear();
 
             IsClient = true;
 
@@ -1122,6 +1234,9 @@ namespace RavenM
         private void OnConnectionStatus(SteamNetConnectionStatusChangedCallback_t pCallback)
         {
             var info = pCallback.m_info;
+            // Dev session (Gate A) connections are handled by DevSession, never by the game session.
+            if (RavenM.DevSession.DevSession.Owns(pCallback.m_hConn, info.m_hListenSocket))
+                return;
             Plugin.logger.LogInfo("OnConnectionStatus");
             // Callback while server
             // if callback isnt invaild
@@ -1132,7 +1247,8 @@ namespace RavenM
                     case ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_Connecting:
                         Plugin.logger.LogInfo($"Connection request from: {info.m_identityRemote.GetSteamID()}");
 
-                        bool inLobby = false;
+                        // Gate B: the dev session guest arrives on the dev match socket (build already checked by the handshake).
+                        bool inLobby = RavenM.DevSession.DevLobby.IsGameSocket(info.m_hListenSocket);
                         foreach (var memberId in LobbySystem.instance.GetLobbyMembers())
                         {
                             if (!LobbySystem.instance.CurrentBannedMembers.Contains(memberId) && info.m_identityRemote.GetSteamID() == memberId)
@@ -1176,84 +1292,14 @@ namespace RavenM
 
                     case ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_ClosedByPeer:
                         Plugin.logger.LogInfo("Connection closed by peer for invaild hSock.");
-                        break;
+                        // Fork fix (Gate B test 6): a guest that quit cleanly left its soldier behind on the host,
+                        // because only ProblemDetectedLocally removed the connection's actors.
+                        goto case ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_ProblemDetectedLocally;
                     case ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_ProblemDetectedLocally:
                         Plugin.logger.LogInfo($"Killing connection from {info.m_identityRemote.GetSteamID()} for invaild hSock.");
                         SteamNetworkingSockets.CloseConnection(pCallback.m_hConn, 0, null, false);
 
-                        // We destroy all the actors that were left behind.
-                        if (ServerConnections.Contains(pCallback.m_hConn))
-                        {
-                            ServerConnections.Remove(pCallback.m_hConn);
-
-                            if (!ConnectionGuidMap.ContainsKey(pCallback.m_hConn))
-                                break;
-
-                            var guid = ConnectionGuidMap[pCallback.m_hConn];
-
-                            if (!GuidActorOwnership.ContainsKey(guid))
-                                break;
-
-                            var actors = GuidActorOwnership[guid];
-                            GuidActorOwnership.Remove(guid);
-
-                            foreach (var id in actors)
-                            {
-                                if (!ClientActors.ContainsKey(id))
-                                    continue;
-
-                                var actor = ClientActors[id];
-
-                                var controller = actor.controller as NetActorController;
-
-                                if ((controller.Flags & (int)ActorStateFlags.AiControlled) == 0)
-                                {
-                                    var leaveMsg = $"{actor.name} has left the map.";
-
-                                    ChatManager.instance.AppendToChatLink(ChatManager.HASH_USER_NULL, leaveMsg);
-                                    /*
-                                    using MemoryStream memoryStream = new MemoryStream();
-                                    var chatPacket = new ChatPacket
-                                    {
-                                        Id = -1,
-                                        Message = leaveMsg,
-                                        TeamOnly = false,
-                                    };
-
-                                    using (var writer = new ProtocolWriter(memoryStream))
-                                    {
-                                        writer.Write(chatPacket);
-                                    }
-                                    byte[] data = memoryStream.ToArray();
-
-                                    RavenM.RSPatch.RavenscriptEventsManagerPatch.events.onPlayerDisconnect.Invoke(actor);
-                                    SendPacketToServer(data, PacketType.Chat, Constants.k_nSteamNetworkingSend_Reliable);
-                                    */
-                                }
-
-                                {
-                                    // Assume ownership so that we are allowed to kill the actor,
-                                    // then release it so we don't try and send updates.
-                                    OwnedActors.Add(id);
-                                    DestroyActor(actor);
-                                    OwnedActors.Remove(id);
-
-                                    using MemoryStream memoryStream = new MemoryStream();
-                                    var removeActorPacket = new RemoveActorPacket()
-                                    {
-                                        Id = id,
-                                    };
-
-                                    using (var writer = new ProtocolWriter(memoryStream))
-                                    {
-                                        writer.Write(removeActorPacket);
-                                    }
-                                    byte[] data = memoryStream.ToArray();
-
-                                    SendPacketToServer(data, PacketType.RemoveActor, Constants.k_nSteamNetworkingSend_Reliable);
-                                }
-                            }
-                        }
+                        DropPeerConnection(pCallback.m_hConn);
 
                         break;
                 }
@@ -1621,7 +1667,9 @@ namespace RavenM
                                         sourceWeapon = null,
                                     };
 
-                                    targetActor.Damage(damage_info);
+                                    Combat.HitAuthority.ApplyingRemote = true;
+                                    try { targetActor.Damage(damage_info); }
+                                    finally { Combat.HitAuthority.ApplyingRemote = false; }
                                 }
                                 break;
                             case PacketType.Death:
@@ -1652,10 +1700,15 @@ namespace RavenM
                                         sourceWeapon = null,
                                     };
 
-                                    if (damage_packet.Silent)
-                                        targetActor.KillSilently();
-                                    else
-                                        targetActor.Kill(damage_info);
+                                    Combat.HitAuthority.ApplyingRemote = true;
+                                    try
+                                    {
+                                        if (damage_packet.Silent)
+                                            targetActor.KillSilently();
+                                        else
+                                            targetActor.Kill(damage_info);
+                                    }
+                                    finally { Combat.HitAuthority.ApplyingRemote = false; }
                                 }
                                 break;
                             case PacketType.EnterSeat:
@@ -1739,7 +1792,8 @@ namespace RavenM
                                 break;
                             case PacketType.GameStateUpdate:
                                 {
-                                    switch (LobbySystem.instance.GetGameMode(GameModeBase.activeGameMode.gameModeName))
+                                    StateReceived++;
+                                    switch (LobbySystem.ActiveMode())
                                     {
                                         case BuiltInGameMode.Battle:
                                             {
@@ -1749,10 +1803,20 @@ namespace RavenM
 
                                                 var currentBattalions = (int[])typeof(BattleMode).GetField("remainingBattalions", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(battleObj);
 
+                                                // Gate D: the losing team's final tickets go in before the match ends here, so the
+                                                // result (and Reloaded's report, captured at EndGame) shows the host's 0, not the last 1.
+                                                var currentTickets = (int[])typeof(BattleMode).GetField("tickets", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(battleObj);
+                                                for (int i = 0; i < 2; i++)
+                                                    if (currentTickets != null && gameUpdatePacket.RemainingBattalions[i] == 0 && currentBattalions[i] > 0)
+                                                        currentTickets[i] = gameUpdatePacket.Tickets[i];
+
                                                 for (int i = 0; i < 2; i++)
                                                 {
                                                     if (currentBattalions[i] > gameUpdatePacket.RemainingBattalions[i])
+                                                    {
+                                                        Plugin.logger.LogInfo($"[Match] team {i} lost a battalion ({currentBattalions[i]} -> {gameUpdatePacket.RemainingBattalions[i]})");
                                                         typeof(BattleMode).GetMethod("OnNoTicketsRemaining", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(battleObj, new object[] { i });
+                                                    }
                                                 }
 
                                                 typeof(BattleMode).GetField("remainingBattalions", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(battleObj, gameUpdatePacket.RemainingBattalions);
@@ -2028,7 +2092,7 @@ namespace RavenM
                                 {
                                     var flarePacket = dataStream.ReadFireFlarePacket();
 
-                                    if (LobbySystem.instance.GetGameMode(GameModeBase.activeGameMode.gameModeName)
+                                    if (LobbySystem.ActiveMode()
                                         != BuiltInGameMode.SpecOps)
                                     {
                                         Plugin.logger.LogError("Attempted to fire flare while not in spec ops.");
@@ -2335,7 +2399,11 @@ namespace RavenM
 
                                             if (!destructible.isDead && destructiblePacket.States[i])
                                             {
-                                                destructible.Shatter(null);
+                                                // Fork fix (Gate B): EA40's Shatter(projectile) dereferences the projectile, so
+                                                // Shatter(null) threw and dropped the rest of that frame's packets. Die is what it ends in.
+                                                var info = new DamageInfo(DamageInfo.DamageSourceType.ProjectileShatter, null, null);
+                                                info.point = destructible.transform.position;
+                                                try { DestructibleDie.Invoke(destructible, new object[] { info }); } catch (Exception e) { Plugin.logger.LogWarning("Destructible break: " + e.InnerException?.Message); }
                                             }
 
                                         }
@@ -2352,7 +2420,11 @@ namespace RavenM
                                     if (destructible == null || destructible.isDead)
                                         break;
                                     //reflection only
-                                    try { Traverse.Create(destructible).Method("Die", new DamageInfo()).GetValue(); } finally { }
+                                    // Fork fix (Gate B run 7): Die(new DamageInfo()) threw inside the game on EA40 and, uncaught, dropped the
+                                    // rest of that frame's packets. Same call as the shatter path, with a real damage info, and caught.
+                                    var dieInfo = new DamageInfo(DamageInfo.DamageSourceType.ProjectileShatter, null, null);
+                                    dieInfo.point = destructible.transform.position;
+                                    try { DestructibleDie.Invoke(destructible, new object[] { dieInfo }); } catch (Exception e) { Plugin.logger.LogWarning("Destructible destroy: " + e.InnerException?.Message); }
                                 }
                                 break;
                             case PacketType.ChatCommand:
@@ -2496,6 +2568,13 @@ namespace RavenM
                         }
                     }
 
+                    // Gate C: a guest's hit report is judged here and never relayed.
+                    if (Combat.HitAuthority.HostIntercept(msg))
+                    {
+                        Marshal.DestroyStructure<SteamNetworkingMessage_t>(msg_ptr[msg_index]);
+                        continue;
+                    }
+
                     for (int i = ServerConnections.Count - 1; i >= 0; i--)
                     {
                         var connection = ServerConnections[i];
@@ -2533,6 +2612,9 @@ namespace RavenM
             }
         }
 
+        /// <summary>Gate D diagnostics: game state packets this copy sent / received this session.</summary>
+        public static int StateSent, StateReceived;
+
         public void SendGameState()
         {
             if (!IsHost)
@@ -2543,7 +2625,7 @@ namespace RavenM
 
             byte[] data = null;
 
-            switch (LobbySystem.instance.GetGameMode(GameModeBase.activeGameMode.gameModeName))
+            switch (LobbySystem.ActiveMode())
             {
                 case BuiltInGameMode.Battle:
                     {
@@ -2756,6 +2838,7 @@ namespace RavenM
             if (data == null)
                 return;
 
+            StateSent++;
             SendPacketToServer(data, PacketType.GameStateUpdate, Constants.k_nSteamNetworkingSend_Unreliable);
         }
         

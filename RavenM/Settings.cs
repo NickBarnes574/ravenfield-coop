@@ -22,6 +22,7 @@ public static class Settings
     public static ConfigEntry<KeyboardShortcut> voiceChatKeybind;
     public static ConfigEntry<bool> useClassicKeybindHook;
     public static ConfigEntry<bool> forceRepeatConnecting;
+    public static ConfigEntry<bool> hostValidatedHits;
     public static ConfigEntry<KeyboardShortcut> globalChatKeybind;
     public static ConfigEntry<KeyboardShortcut> teamChatKeybind;
     public static ConfigEntry<KeyboardShortcut> placeMarkerKeybind;
@@ -64,6 +65,7 @@ public static class Settings
         chatFieldHiddenDelay = config.Bind("RavenM.Configs","Chat field hidden delay",0,"How long will chat field keep showing after delay when new message received(0 is disable to hide automatically).");
         showTipsAnnouncement = config.Bind("RavenM.Configs","Show tips announcement", true,"");
         forceRepeatConnecting = config.Bind("RavenM.Configs","Force repeat connecting", true,"Auto reepeat connecting to server when timeout");
+        hostValidatedHits = config.Bind("RavenM.Configs", "Host validated hits", true, "Gate C: guests report hits on actors they do not own; the host checks and applies them. Off = RavenM's original shooter-applied hits. Both players must match.");
         debugMode = config.Bind("RavenM.ZDebug", "Debug mode", false, "");
         tipsAnnoucement = config.Bind("RavenM.ZDebug.Data", "tipsAnnoucement", "Remember to check updates on our site often!\n---\nThank all testers in discord server for debugging!", "");
         lastGetTipsAnnoucementDate = config.Bind("RavenM.ZDebug.Data", "lastGetTipsAnnoucementDate", "", "");

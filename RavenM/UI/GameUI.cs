@@ -294,6 +294,8 @@ namespace RavenM.UI
                 bool isInView = wtsVector.z > 0f && ActorManager.ActorCanSeePlayer(actor);
                 bool isInFocus = Mathf.Abs(wtsVector.x - (Screen.width / 2)) < focusSize && Mathf.Abs(wtsVector.y - Screen.height / 3) < focusSize;
                 bool shouldDraw = isTeammate ? wtsVector.z > 0 : !onlyForTeam && isInView && !actor.dead && !actor.IsPassenger() && (isInFocus && wtsVector.z < focusRange);
+                // Gate E: no name tags once the match is over (they showed on Reloaded's After Action Report).
+                if (GameManager.gameOver) shouldDraw = false;
                 int scale = Mathf.RoundToInt((actor.CenterPosition() - camera.transform.position).magnitude * scaleMultiplier + nameTagfontSize);
                 tag.fontSize = Mathf.Clamp(scale, nameTagfontSize - 10, nameTagfontSize);
                 if (!kv.isDrawing && shouldDraw) {
@@ -315,10 +317,8 @@ namespace RavenM.UI
                                 vehiclePassengers += 1;
                             }
                         }
-                        if (vehiclePassengers > 0)
-                        {
-                            tag.text = $"{actor.name} + {vehiclePassengers}";
-                        }
+                        // Gate E (test 7): reset the tag when the passengers leave (it kept "+ 1").
+                        tag.text = vehiclePassengers > 0 ? $"{actor.name} + {vehiclePassengers}" : actor.name;
                         kv.usingDriverTag = true;
 
                     }

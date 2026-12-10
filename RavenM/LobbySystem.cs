@@ -234,7 +234,9 @@ namespace RavenM
         }
     }
 
-    [HarmonyPatch(typeof(InstantActionConfigMenu), "SetGameMode")]
+    // Gate E (Spec Ops): EA40's SetGameMode takes (GameModeInfo, bool resetConfiguration). The one-argument
+    // signature RavenM targeted no longer exists, so this patch never applied and guests never changed mode.
+    [HarmonyPatch(typeof(InstantActionConfigMenu), "SetGameMode", new System.Type[] { typeof(GameModeInfo), typeof(bool) })]
     public class SetGameModePatch
     {
         static void Postfix(GameModeInfo info)
@@ -603,10 +605,38 @@ namespace RavenM
         {
             foreach (var key in BuiltInGameModeDict.Keys)
             {
-                if (BuiltInGameModeDict[key] == name)
+                if (string.Equals(BuiltInGameModeDict[key], name, StringComparison.InvariantCultureIgnoreCase))
                     return key;
             }
             return BuiltInGameMode.None;
+        }
+
+        /// <summary>
+        /// Gate D: which built-in mode is running, by the mode object's type. RavenM upstream matched
+        /// gameModeName (a prefab string) against English names; on EA40 that never matched Battle, so the host
+        /// never sent ticket/battalion state and guests never saw the score or the end of the match.
+        /// </summary>
+        public static BuiltInGameMode ActiveMode()
+        {
+            var m = GameModeBase.activeGameMode;
+            if (m == null) return BuiltInGameMode.None;
+            if (m is BattleMode) return BuiltInGameMode.Battle;
+            if (m is DominationMode) return BuiltInGameMode.Domination;
+            if (m is PointMatch) return BuiltInGameMode.PointMatch;
+            if (m is SkirmishMode) return BuiltInGameMode.Skirmish;
+            if (m is SpecOpsMode) return BuiltInGameMode.SpecOps;
+            if (m is SpookOpsMode) return BuiltInGameMode.Haunted;
+            if (m is TestMode) return BuiltInGameMode.Test;
+            return BuiltInGameMode.None;
+        }
+
+        /// <summary>Gate E: EA40 signature SetGameMode(GameModeInfo, bool resetConfiguration). Logs when it changes.</summary>
+        public void SetMenuGameMode(BuiltInGameMode mode, bool reset = true)
+        {
+            var info = GetGameModeInfo(mode);
+            if (info == null || InstantActionConfigMenu.instance == null) { Plugin.logger.LogWarning("[Lobby] can't set game mode " + mode); return; }
+            InstantActionConfigMenu.instance.SetGameMode(info, reset);
+            Plugin.logger.LogInfo("[Lobby] menu game mode -> " + mode + " (" + info.name + ")");
         }
 
         public GameModeInfo GetGameModeInfo(BuiltInGameMode mode, bool isOfficial = true)
@@ -849,6 +879,7 @@ namespace RavenM
                     ModManager.instance.ReloadModContent();
                 SetLobbyDataDedup("owner", OwnerID.ToString());
                 SetLobbyDataDedup("mods", string.Join(",", mods.ToArray()));
+                SetLobbyDataDedup("manifest", Content.ContentGate.HostManifest());   // Gate F content check
                 SteamMatchmaking.SetLobbyMemberData(ActualLobbyID, "loaded", "yes");
                 SetLobbyDataDedup("started", "false");
 
@@ -876,6 +907,18 @@ namespace RavenM
             {
                 OwnerID = new CSteamID(ulong.Parse(SteamMatchmaking.GetLobbyData(ActualLobbyID, "owner")));
                 Plugin.logger.LogInfo($"Host ID: {OwnerID}");
+
+                // Gate F (Nick 10 Dec): no automatic downloads. Different or missing content refuses the guest with a
+                // reason naming the mods; the dev panel offers the download as the guest's own choice. Checked before
+                // the stock Instant Action page opens, so a refused guest stays on its own menu.
+                var advertised = new List<PublishedFileId_t>();
+                foreach (var s in SteamMatchmaking.GetLobbyData(ActualLobbyID, "mods").Split(','))
+                { ulong v; if (ulong.TryParse(s, out v) && v != 0) advertised.Add(new PublishedFileId_t(v)); }
+                if (Content.ContentGate.GuestRefuses(GetLobbyData("manifest"), advertised))
+                {
+                    ModsToDownload.Clear();
+                    return;
+                }
 
                 MainMenu.instance.OpenPageIndex(MainMenu.PAGE_INSTANT_ACTION);
                 ReadyToPlay = false;
@@ -997,6 +1040,38 @@ namespace RavenM
 
                 if (InLobby && LobbyDataReady && !IsLobbyOwner)
                 {
+                    // Fork fix (Gate B test 7): skip the full content reload when the enabled mods already are the
+                    // host's set. Each reload grows the game's memory by GBs; two copies on one machine ran out of
+                    // memory, Steam was killed and the host crashed. Leaving the lobby then needs no reload either.
+                    // Compare ACTIVE mods, as the host builds its list from GetActiveMods (run 7: a mod enabled but not
+                    // active, with no title, made every join reload).
+                    bool same = true;
+                    var active = new HashSet<PublishedFileId_t>();
+                    foreach (var mod in ModManager.instance.GetActiveMods())
+                    {
+                        active.Add(mod.workshopItemId);
+                        if (!ServerMods.Contains(mod.workshopItemId))
+                        {
+                            same = false;
+                            Plugin.logger.LogInfo("Content reload needed: " + mod.workshopItemId + " " + mod.title + " active here, not on the host");
+                            break;
+                        }
+                    }
+                    if (same)
+                        foreach (var id in ServerMods)
+                            if (!active.Contains(id))
+                            {
+                                same = false;
+                                Plugin.logger.LogInfo("Content reload needed: " + id + " active on the host, not here");
+                                break;
+                            }
+                    if (same)
+                    {
+                        Plugin.logger.LogInfo("Server mods match the loaded mods; no content reload.");
+                        LoadedServerMods = false;
+                        SteamMatchmaking.SetLobbyMemberData(ActualLobbyID, "loaded", "yes");
+                        return;
+                    }
                     List<bool> oldState = new List<bool>();
 
                     foreach (var mod in ModManager.instance.mods)
@@ -1022,6 +1097,9 @@ namespace RavenM
             }
         }
 
+        // Fork fix: before the host's match data arrives these keys are empty and bool.Parse threw every frame.
+        static bool ParseLobbyBool(string v) { bool b; return bool.TryParse(v, out b) && b; }
+
         private void StartAsClient()
         {
             ReadyToPlay = true;
@@ -1033,7 +1111,7 @@ namespace RavenM
             Plugin.logger.LogInfo("Check game parameters");
             // TO DO: further check for some modded game mode
             // can you fxxkin believe when you restart and back to here from ingame, the game mode is wrong one, the default value??? so the non-host client will stick into wrong mode. of course this is also because the game mode is set only when its changed
-            instantActionConfigMenu.Method("SetGameMode", GetGameModeInfo(currentGameMode)).GetValue();
+            SetMenuGameMode(currentGameMode, false);
 
             instantActionConfigMenu.Method("StartGame").GetValue();
         }
@@ -1055,6 +1133,10 @@ namespace RavenM
         {
             if (GameManager.instance == null || GameManager.IsIngame(out _) || GameManager.IsInLoadingScreen())
                 return;
+            // Gate F: the stock Instant Action menu may not exist yet (host opened the lobby from Reloaded's main menu
+            // right after launch): Update threw a NullReferenceException every frame until it did (548x).
+            if (InstantActionConfigMenu.instance == null || MainMenu.instance == null)
+                return;
 
             if (Input.GetKeyDown(KeyCode.M) && !InLobby)
             {
@@ -1066,7 +1148,8 @@ namespace RavenM
 
             if (MainMenu.instance != null
                 && (int)typeof(MainMenu).GetField("page", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(MainMenu.instance) < MainMenu.PAGE_INSTANT_ACTION
-                && InLobby)
+                && InLobby && !IsLobbyOwner)   // fork: the host may use its own menus (Reloaded's PLAY page is page 1; forcing
+                                               // the stock IA page under it every frame kept Reloaded's Match screen from opening)
                 MainMenu.instance.OpenPageIndex(MainMenu.PAGE_INSTANT_ACTION);
 
             if (LoadedServerMods && RequestModReload)
@@ -1149,7 +1232,9 @@ namespace RavenM
                         foreach (var vehicleInfo in slotInfo.All())
                         {
                             bool isDefault = true; // Default vehicle.
-                            int idx = Array.IndexOf(ActorManager.instance.defaultVehiclePrefabs, vehicleInfo);
+                            // Fork fix (Gate B): EA40 slots hold VehicleInfo, so comparing it with the GameObject[] always gave -1 and
+                            // vanilla vehicles were sent as modded index -1 (guest: ArgumentOutOfRange every frame, never starts).
+                            int idx = Array.IndexOf(ActorManager.instance.defaultVehiclePrefabs, vehicleInfo.prefab);
 
                             if (idx == -1)
                             {
@@ -1173,7 +1258,7 @@ namespace RavenM
                         foreach (var vInfo in slotInfo.All())
                         {
                             bool isDefault = true; // Default turret.
-                            int idx = Array.IndexOf(ActorManager.instance.defaultTurretPrefabs, vInfo);
+                            int idx = Array.IndexOf(ActorManager.instance.defaultTurretPrefabs, vInfo.prefab);   // fork fix, see vehicles
 
                             if (idx == -1)
                             {
@@ -1234,27 +1319,31 @@ namespace RavenM
             {
                 var modeType = GetGameMode(SteamMatchmaking.GetLobbyData(ActualLobbyID, "gameMode"));
                 if (modeType != currentGameMode)  // FIXME: the game mode should be chosen after the map is selected?
-                    instantActionConfigMenu.Method("SetGameMode", GetGameModeInfo(modeType)).GetValue();
-                var isNightEnable = bool.Parse(SteamMatchmaking.GetLobbyData(ActualLobbyID, "nightMode"));
+                    SetMenuGameMode(modeType);
+                var isNightEnable = ParseLobbyBool(SteamMatchmaking.GetLobbyData(ActualLobbyID, "nightMode"));
                 InstantActionConfigMenu.instance.ToggleNight(isNightEnable);
                 nightToggle.isOn = isNightEnable;
                 instantActionConfigMenu.Field("configFlagsToggle").GetValue<Toggle>().isOn = false;
                 instantActionConfigMenu.Field("botAmountEagleIF").GetValue<TMP_InputField>().text = SteamMatchmaking.GetLobbyData(ActualLobbyID, "botAmountEagle");
                 instantActionConfigMenu.Field("botAmountRavenIF").GetValue<TMP_InputField>().text = SteamMatchmaking.GetLobbyData(ActualLobbyID, "botAmountRaven");
                 instantActionConfigMenu.Field("respawnTimeIF").GetValue<TMP_InputField>().text = SteamMatchmaking.GetLobbyData(ActualLobbyID, "respawnTime");
-                instantActionConfigMenu.Field("gameLengthDD").GetValue<TMP_Dropdown>().value = int.Parse(SteamMatchmaking.GetLobbyData(ActualLobbyID, "gameLength"));
+                int lobbyGameLength;
+                if (int.TryParse(SteamMatchmaking.GetLobbyData(ActualLobbyID, "gameLength"), out lobbyGameLength))
+                    instantActionConfigMenu.Field("gameLengthDD").GetValue<TMP_Dropdown>().value = lobbyGameLength;
 
                 // For SpecOps.
                 if (modeType == BuiltInGameMode.SpecOps)
                 {
-                    playerTeamDD.value = int.Parse(SteamMatchmaking.GetLobbyData(ActualLobbyID, "team"));
+                    int lobbyTeam;
+                    if (int.TryParse(SteamMatchmaking.GetLobbyData(ActualLobbyID, "team"), out lobbyTeam))
+                        playerTeamDD.value = lobbyTeam;
                 }
 
                 if (!ModManager.instance.contentHasFinishedLoading)
                     return;
 
                 bool doubleCheck = false; //fix for entering into the wrong map with midgame joining, if is `true` then the check is pass
-                bool isTargetOfficialMap = bool.Parse(SteamMatchmaking.GetLobbyData(ActualLobbyID, "isOfficalMap"));
+                bool isTargetOfficialMap = ParseLobbyBool(SteamMatchmaking.GetLobbyData(ActualLobbyID, "isOfficalMap"));
                 string targetMapName = SteamMatchmaking.GetLobbyData(ActualLobbyID, "map");
                 if (mapEntryData.GetName() != targetMapName | isTargetOfficialMap != mapEntryData.IsOfficial())
                 {
@@ -1342,6 +1431,11 @@ namespace RavenM
 
                             int idx = int.Parse(vehicleInfo[2]);
                             GameObject prefab;
+                            if (idx < 0 || idx >= (bool.Parse(vehicleInfo[0]) ? ActorManager.instance.defaultVehiclePrefabs.Length : sortedModdedVehicles.Count))
+                            {
+                                Plugin.logger.LogWarning("Skipped unknown vehicle from host: " + vehicle_str);   // fork fix: never throw every frame
+                                continue;
+                            }
                             if (bool.Parse(vehicleInfo[0]))
                             {
                                 prefab = ActorManager.instance.defaultVehiclePrefabs[idx];
@@ -1383,13 +1477,21 @@ namespace RavenM
                             }
                             int idx = int.Parse(turretInfo[2]);
                             GameObject prefab;
+                            // Fork fix: the host indexes modded turrets in a name-sorted list; the guest used the unsorted one.
+                            var moddedTurrets = ModManager.AllTurretPrefabs().ToList();
+                            moddedTurrets.Sort((x, y) => x.name.CompareTo(y.name));
+                            if (idx < 0 || idx >= (bool.Parse(turretInfo[0]) ? ActorManager.instance.defaultTurretPrefabs.Length : moddedTurrets.Count))
+                            {
+                                Plugin.logger.LogWarning("Skipped unknown turret from host: " + turret_str);
+                                continue;
+                            }
                             if (bool.Parse(turretInfo[0]))
                             {
                                 prefab = ActorManager.instance.defaultTurretPrefabs[idx];
                             }
                             else
                             {
-                                prefab = ModManager.AllTurretPrefabs().ToList()[idx];
+                                prefab = moddedTurrets[idx];
                             }
                             teamInfo.AddTurret(type, (RarityTier)int.Parse(turretInfo[1]), VehicleInfo.GetFromPrefab(prefab));
                         }
@@ -1431,6 +1533,9 @@ namespace RavenM
                     for (int i = 0; i < mutatorCount; i++)
                     {
                         string configStr = SteamMatchmaking.GetLobbyData(LobbySystem.instance.ActualLobbyID, i + HASH_LOBBYDATAH_MUTATOR);
+                        // Fork fix (Gate B, 9 Dec): the list starts empty (CleanModConfigList), so any host mutator threw
+                        // ArgumentOutOfRange here every frame and the guest never reached StartAsClient.
+                        while (currentMutatorList.Count <= i) currentMutatorList.Add(null);
                         if (configStr != currentMutatorList[i])
                             JsonUtility.FromJson<SerializedMutatorInfo>(configStr)
                                 .Deserialize(GameManager.instance.gameInfo);

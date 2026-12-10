@@ -17,11 +17,17 @@ namespace RavenM
             if (!__result)
                 return;
 
+            // Gate C: never re-send what came from the network; a guest's reported hit was not applied here.
+            if (Combat.HitAuthority.ApplyingRemote || Combat.HitAuthority.ShouldRequest(__instance, info))
+                return;
+
             var sourceActorId = info.sourceActor == null ? -1 : info.sourceActor.GetComponent<GuidComponent>().guid;
 
             var targetActorId = __instance.GetComponent<GuidComponent>().guid;
 
-            if ((sourceActorId == -1 && !IngameNetManager.instance.OwnedActors.Contains(targetActorId)) || !IngameNetManager.instance.OwnedActors.Contains(sourceActorId))
+            // Gate C: the host also sends the result of a guest hit it accepted (source not owned by the host).
+            if (!Combat.HitAuthority.HostApplying &&
+                ((sourceActorId == -1 && !IngameNetManager.instance.OwnedActors.Contains(targetActorId)) || !IngameNetManager.instance.OwnedActors.Contains(sourceActorId)))
                 return;
 
             Plugin.logger.LogInfo($"Sending damage from: {__instance.name}");
@@ -63,11 +69,16 @@ namespace RavenM
             if (!IngameNetManager.instance.IsClient)
                 return;
 
+            if (Combat.HitAuthority.ApplyingRemote)
+                return;
+
             var sourceActorId = info.sourceActor == null ? -1 : info.sourceActor.GetComponent<GuidComponent>().guid;
 
             var targetActorId = __instance.GetComponent<GuidComponent>().guid;
 
-            if ((sourceActorId == -1 && !IngameNetManager.instance.OwnedActors.Contains(targetActorId)) || !IngameNetManager.instance.OwnedActors.Contains(sourceActorId))
+            // Gate C: the host also sends the result of a guest hit it accepted (source not owned by the host).
+            if (!Combat.HitAuthority.HostApplying &&
+                ((sourceActorId == -1 && !IngameNetManager.instance.OwnedActors.Contains(targetActorId)) || !IngameNetManager.instance.OwnedActors.Contains(sourceActorId)))
                 return;
 
             Plugin.logger.LogInfo($"Sending death from: {__instance.name}");
