@@ -972,6 +972,7 @@ namespace RavenM
         public void StartAsServer()
         {
             Plugin.logger.LogInfo("Starting server.");
+            Combat.HitAuthority.ResetMatch();
 
             IsHost = true;
 
@@ -1001,6 +1002,7 @@ namespace RavenM
         public void StartAsClient(CSteamID host)
         {
             Plugin.logger.LogInfo("Starting client.");
+            Combat.HitAuthority.ResetMatch();
 
             IsClient = true;
 
@@ -1639,7 +1641,9 @@ namespace RavenM
                                         sourceWeapon = null,
                                     };
 
-                                    targetActor.Damage(damage_info);
+                                    Combat.HitAuthority.ApplyingRemote = true;
+                                    try { targetActor.Damage(damage_info); }
+                                    finally { Combat.HitAuthority.ApplyingRemote = false; }
                                 }
                                 break;
                             case PacketType.Death:
@@ -1670,10 +1674,15 @@ namespace RavenM
                                         sourceWeapon = null,
                                     };
 
-                                    if (damage_packet.Silent)
-                                        targetActor.KillSilently();
-                                    else
-                                        targetActor.Kill(damage_info);
+                                    Combat.HitAuthority.ApplyingRemote = true;
+                                    try
+                                    {
+                                        if (damage_packet.Silent)
+                                            targetActor.KillSilently();
+                                        else
+                                            targetActor.Kill(damage_info);
+                                    }
+                                    finally { Combat.HitAuthority.ApplyingRemote = false; }
                                 }
                                 break;
                             case PacketType.EnterSeat:
@@ -2520,6 +2529,13 @@ namespace RavenM
                             var guid = new Guid(reader.ReadBytes(16));
                             ConnectionGuidMap[msg.m_conn] = guid;
                         }
+                    }
+
+                    // Gate C: a guest's hit report is judged here and never relayed.
+                    if (Combat.HitAuthority.HostIntercept(msg))
+                    {
+                        Marshal.DestroyStructure<SteamNetworkingMessage_t>(msg_ptr[msg_index]);
+                        continue;
                     }
 
                     for (int i = ServerConnections.Count - 1; i >= 0; i--)

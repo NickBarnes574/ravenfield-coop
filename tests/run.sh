@@ -5,3 +5,5 @@ cd "$(dirname "$0")/.."
 mkdir -p build/tests
 mcs -nologo -out:build/tests/HandshakeTests.exe RavenM/DevSession/HandshakeModel.cs RavenM/DevSession/DevLobbyModel.cs tests/HandshakeTests.cs
 mono build/tests/HandshakeTests.exe
+mcs -nologo -out:build/tests/HitCheckTests.exe RavenM/Combat/HitCheckModel.cs tests/HitCheckTests.cs
+mono build/tests/HitCheckTests.exe
