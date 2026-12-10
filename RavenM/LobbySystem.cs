@@ -1101,7 +1101,8 @@ namespace RavenM
 
             if (MainMenu.instance != null
                 && (int)typeof(MainMenu).GetField("page", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(MainMenu.instance) < MainMenu.PAGE_INSTANT_ACTION
-                && InLobby)
+                && InLobby && !IsLobbyOwner)   // fork: the host may use its own menus (Reloaded's PLAY page is page 1; forcing
+                                               // the stock IA page under it every frame kept Reloaded's Match screen from opening)
                 MainMenu.instance.OpenPageIndex(MainMenu.PAGE_INSTANT_ACTION);
 
             if (LoadedServerMods && RequestModReload)
