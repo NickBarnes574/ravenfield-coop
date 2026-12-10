@@ -471,6 +471,7 @@ namespace RavenM.DevSession
                 if (GUILayout.Button("Enemy bot to me")) { botStatus = TestBots.BringEnemy(ActorManager.instance.player, 20f); Log(botStatus); }
                 if (GUILayout.Button("Enemy bot to guest")) { botStatus = TestBots.BringEnemy(TestBots.Guest(), 20f); Log(botStatus); }
                 GUILayout.EndHorizontal();
+                if (GUILayout.Button(BotFreeze.Frozen ? "Resume bots (frozen)" : "Freeze bots")) { BotFreeze.Frozen = !BotFreeze.Frozen; botStatus = BotFreeze.Frozen ? "Bots frozen: no moving or shooting until you resume." : "Bots resumed."; Log(botStatus); }
                 if (!string.IsNullOrEmpty(botStatus)) GUILayout.Label(botStatus);
             }
             if (GUILayout.Button("Copy diagnostics")) { GUIUtility.systemCopyBuffer = Diagnostics(); Log("Diagnostics copied"); Snapshot("copy button"); }

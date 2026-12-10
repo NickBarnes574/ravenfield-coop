@@ -1,6 +1,7 @@
 // Dev-only test helper (Nick 10 Dec): bring an enemy bot in front of a player so combat tests don't need a hunt.
 // Host only (it owns the bots); RavenM's normal actor updates move the bot on the guest too.
 using System.Linq;
+using HarmonyLib;
 using UnityEngine;
 
 namespace RavenM.DevSession
@@ -33,4 +34,33 @@ namespace RavenM.DevSession
             return "Moved " + bot.name + " " + distance.ToString("0") + " m in front of " + target.name + ".";
         }
     }
+
+    // Dev test helper (Nick 10 Dec): freeze all bots in place (no moving, no shooting, no new decisions) until resumed.
+    // Host only and only while the dev lobby is open, so it can never stick in normal play. Bots still take damage.
+    public static class BotFreeze
+    {
+        public static bool Frozen;
+        public static bool Active { get { return Frozen && DevLobby.Active; } }
+    }
+
+    [HarmonyPatch(typeof(AiActorController), nameof(AiActorController.TickAiCoroutines))]
+    static class FreezeTick { static bool Prefix() { return !BotFreeze.Active; } }
+
+    [HarmonyPatch(typeof(ActorManager), "UpdateAI")]
+    static class FreezeUpdate { static bool Prefix() { return !BotFreeze.Active; } }
+
+    [HarmonyPatch(typeof(AiActorController), nameof(AiActorController.Velocity))]
+    static class FreezeVelocity { static bool Prefix(ref Vector3 __result) { if (!BotFreeze.Active) return true; __result = Vector3.zero; return false; } }
+
+    [HarmonyPatch(typeof(AiActorController), nameof(AiActorController.SwimInput))]
+    static class FreezeSwim { static bool Prefix(ref Vector3 __result) { if (!BotFreeze.Active) return true; __result = Vector3.zero; return false; } }
+
+    [HarmonyPatch(typeof(AiActorController), nameof(AiActorController.WantsToFire))]
+    static class FreezeFire { static bool Prefix(ref bool __result) { if (!BotFreeze.Active) return true; __result = false; return false; } }
+
+    [HarmonyPatch(typeof(AiActorController), nameof(AiActorController.CarInput))]
+    static class FreezeCar { static bool Prefix(ref Vector2 __result) { if (!BotFreeze.Active) return true; __result = Vector2.zero; return false; } }
+
+    [HarmonyPatch(typeof(AiActorController), nameof(AiActorController.BoatInput))]
+    static class FreezeBoat { static bool Prefix(ref Vector2 __result) { if (!BotFreeze.Active) return true; __result = Vector2.zero; return false; } }
 }
