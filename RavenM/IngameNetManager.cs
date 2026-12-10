@@ -1777,6 +1777,13 @@ namespace RavenM
 
                                                 var currentBattalions = (int[])typeof(BattleMode).GetField("remainingBattalions", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(battleObj);
 
+                                                // Gate D: the losing team's final tickets go in before the match ends here, so the
+                                                // result (and Reloaded's report, captured at EndGame) shows the host's 0, not the last 1.
+                                                var currentTickets = (int[])typeof(BattleMode).GetField("tickets", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(battleObj);
+                                                for (int i = 0; i < 2; i++)
+                                                    if (currentTickets != null && gameUpdatePacket.RemainingBattalions[i] == 0 && currentBattalions[i] > 0)
+                                                        currentTickets[i] = gameUpdatePacket.Tickets[i];
+
                                                 for (int i = 0; i < 2; i++)
                                                 {
                                                     if (currentBattalions[i] > gameUpdatePacket.RemainingBattalions[i])
