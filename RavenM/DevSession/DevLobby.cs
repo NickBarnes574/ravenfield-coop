@@ -92,6 +92,7 @@ namespace RavenM.DevSession
             if (!Active) return;
             deferredHost = null;
             bool guestInMatch = !Store.IsHost && IngameNetManager.instance != null && IngameNetManager.instance.IsClient && GameManager.IsIngame(out _);
+            bool hostInMatch = Store.IsHost && IngameNetManager.instance != null && IngameNetManager.instance.IsClient && GameManager.IsIngame(out _);
             if (tellOthers && DevSession.instance != null) DevSession.instance.SendToOthers(new DevMessage { Type = DevMsg.LobbyClose, SessionId = DevSession.instance.SessionId });
             leaving = true;
             try { SteamMatchmaking.LeaveLobby(LobbyId); }   // runs RavenM's leave cleanup (OnLobbyLeavePatch); our prefix skips Steam
@@ -102,6 +103,9 @@ namespace RavenM.DevSession
             Log("Closed the dev match lobby");
             // Run 10: a guest left in the level after the lobby closed kept retrying its dead match connection.
             if (guestInMatch) { Log("Lobby closed: leaving the match"); GameManager.ReturnToMenu(); }
+            // Gate F test 7: a host that closes the lobby mid-match keeps playing solo. Its net manager kept sending to
+            // the closed connections (3437x "Packet failed to send: NoConnection"). Stop networking for this match.
+            if (hostInMatch) { Log("Lobby closed: this match continues solo"); var net = IngameNetManager.instance; foreach (var c in net.ServerConnections) SteamNetworkingSockets.CloseConnection(c, 0, "Lobby closed", false); net.ServerConnections.Clear(); SteamNetworkingSockets.CloseConnection(net.C2SConnection, 0, "Lobby closed", false); net.ResetState(); }
             if (DevSession.instance != null) DevSession.instance.Snapshot("lobby closed");
         }
 

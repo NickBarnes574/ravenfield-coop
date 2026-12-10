@@ -1128,6 +1128,10 @@ namespace RavenM
         {
             if (GameManager.instance == null || GameManager.IsIngame(out _) || GameManager.IsInLoadingScreen())
                 return;
+            // Gate F: the stock Instant Action menu may not exist yet (host opened the lobby from Reloaded's main menu
+            // right after launch): Update threw a NullReferenceException every frame until it did (548x).
+            if (InstantActionConfigMenu.instance == null || MainMenu.instance == null)
+                return;
 
             if (Input.GetKeyDown(KeyCode.M) && !InLobby)
             {
