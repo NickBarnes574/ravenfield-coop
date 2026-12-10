@@ -63,6 +63,7 @@ namespace RavenM.DevSession
             // mods and reloads content with the host's mod set, then marks itself loaded.
             var enter = new LobbyEnter_t { m_ulSteamIDLobby = LobbyId.m_SteamID, m_EChatRoomEnterResponse = (uint)EChatRoomEnterResponse.k_EChatRoomEnterResponseSuccess };
             typeof(LobbySystem).GetMethod("OnLobbyEnter", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(ls, new object[] { enter });
+            if (DevSession.instance != null) DevSession.instance.Snapshot(host ? "lobby opened" : "lobby joined");
             Log((host ? "Opened" : "Joined") + " the dev match lobby; shim " + (SteamMatchmaking.GetNumLobbyMembers(LobbyId) == Store.MemberCount ? "OK" : "NOT ACTIVE (calls go to Steam)"));
         }
 
@@ -78,6 +79,7 @@ namespace RavenM.DevSession
             pending.Clear(); pendingMember.Clear();
             CloseGameSocket();
             Log("Closed the dev match lobby");
+            if (DevSession.instance != null) DevSession.instance.Snapshot("lobby closed");
         }
 
         // ---------- dev session traffic ----------
@@ -258,7 +260,7 @@ namespace RavenM.DevSession
             static void Postfix()
             {
                 var ls = LobbySystem.instance;
-                if (ls != null && ls.InLobby && ls.IsLobbyOwner && GameManager.gameOver) { ls.SetLobbyDataDedup("started", "false"); Log("Match over: lobby no longer joinable"); }
+                if (ls != null && ls.InLobby && ls.IsLobbyOwner && GameManager.gameOver) { ls.SetLobbyDataDedup("started", "false"); Log("Match over: lobby no longer joinable"); if (DevSession.instance != null) DevSession.instance.Snapshot("match over"); }
             }
         }
     }

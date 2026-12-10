@@ -108,9 +108,29 @@ namespace RavenM.DevSession
 
         void SetState(State st, string err = null)
         {
-            if (st != Current) Log(Current + " -> " + st + (string.IsNullOrEmpty(err) ? "" : " (" + err + ")"));
+            bool changed = st != Current;
+            if (changed) Log(Current + " -> " + st + (string.IsNullOrEmpty(err) ? "" : " (" + err + ")"));
             Current = st; stateSince = Time.unscaledTime;
             if (err != null) LastError = err;
+            if (changed) Snapshot("state " + st + (string.IsNullOrEmpty(err) ? "" : ": " + err));
+        }
+
+        // Nick 9 Dec: copying diagnostics by hand from two windows was too slow. Each copy appends its diagnostics
+        // to BepInEx/DevSession/devsession-<host|guest>.log (own file per role: both copies share the game folder
+        // and LogOutput.log) on every state change, lobby event and every 10 s while connected.
+        string lastRole = "idle"; float lastSnapshot;
+        public void Snapshot(string reason)
+        {
+            try
+            {
+                if (Current != State.Off && Current != State.Failed) lastRole = IsHost ? "host" : "guest";
+                var dir = System.IO.Path.Combine(BepInEx.Paths.BepInExRootPath, "DevSession");
+                System.IO.Directory.CreateDirectory(dir);
+                System.IO.File.AppendAllText(System.IO.Path.Combine(dir, "devsession-" + lastRole + ".log"),
+                    "--- " + DateTime.Now.ToString("HH:mm:ss") + " " + reason + " (pid " + System.Diagnostics.Process.GetCurrentProcess().Id + ")\n" + Diagnostics() + "\n");
+                lastSnapshot = Time.unscaledTime;
+            }
+            catch (Exception e) { Log("Snapshot failed: " + e.Message); }
         }
 
         void EnsureCallback()
@@ -254,6 +274,7 @@ namespace RavenM.DevSession
 
             try { SteamNetworkingSockets.RunCallbacks(); } catch { }
             float now = Time.unscaledTime;
+            if (Current == State.Connected && now - lastSnapshot > 10f) Snapshot("periodic");
             if (IsHost) PumpHost(now); else PumpGuest(now);
         }
 
@@ -441,7 +462,7 @@ namespace RavenM.DevSession
                 if (IsHost && GUILayout.Button(DevLobby.Active ? "Close match lobby" : "Open match lobby"))
                 { try { if (DevLobby.Active) DevLobby.Close(true); else DevLobby.OpenAsHost(); } catch (Exception e) { Log("Lobby: " + e); LastError = "Lobby: " + e.Message; } }
             }
-            if (GUILayout.Button("Copy diagnostics")) { GUIUtility.systemCopyBuffer = Diagnostics(); Log("Diagnostics copied"); }
+            if (GUILayout.Button("Copy diagnostics")) { GUIUtility.systemCopyBuffer = Diagnostics(); Log("Diagnostics copied"); Snapshot("copy button"); }
             GUILayout.Label(DevLobby.Active ? "Host: pick a vanilla map and start from Instant Action." : "No match is shared until the host opens the match lobby.");
             GUI.DragWindow();
         }
