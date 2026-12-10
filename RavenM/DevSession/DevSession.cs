@@ -42,7 +42,7 @@ namespace RavenM.DevSession
         bool show; Rect win = new Rect(40, 120, 460, 10);
         string addressField;
         const int MaxGuests = 1;                // Gate A/B: one guest
-        const float HandshakeTimeout = 10f, PingEvery = 1f, SilenceTimeout = 15f;
+        const float HandshakeTimeout = 10f, PingEvery = 1f, SilenceTimeout = 60f;   // was 15 s: a guest loading a level blocks its main thread ~17 s on one laptop (Gate C, 10 Dec)
         static readonly System.Random rng = new System.Random();
 
         // Used by DevLobby (Gate B).
@@ -474,6 +474,7 @@ namespace RavenM.DevSession
                 if (GUILayout.Button(BotFreeze.Frozen ? "Resume bots (frozen)" : "Freeze bots")) { BotFreeze.Frozen = !BotFreeze.Frozen; botStatus = BotFreeze.Frozen ? "Bots frozen: no moving or shooting until you resume." : "Bots resumed."; Log(botStatus); }
                 if (!string.IsNullOrEmpty(botStatus)) GUILayout.Label(botStatus);
             }
+            else if (IsHost) GUILayout.Label("Bot test buttons appear here in a shared match (guest connected, lobby open).");
             if (GUILayout.Button("Copy diagnostics")) { GUIUtility.systemCopyBuffer = Diagnostics(); Log("Diagnostics copied"); Snapshot("copy button"); }
             GUILayout.Label(DevLobby.Active ? "Host: pick a vanilla map and start from Instant Action." : "No match is shared until the host opens the match lobby.");
             GUI.DragWindow();
