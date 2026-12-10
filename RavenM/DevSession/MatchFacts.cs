@@ -36,5 +36,26 @@ namespace RavenM.DevSession
             }
             catch (Exception e) { return "match ? (" + e.Message + ")"; }
         }
+
+        // Gate E evidence: vehicles this copy knows and drives (owns), and where its own player sits.
+        public static string Vehicles()
+        {
+            try
+            {
+                var net = IngameNetManager.instance;
+                if (net == null || GameManager.instance == null || !GameManager.IsIngame(out _)) return "vehicles none";
+                var sb = new StringBuilder("vehicles known " + net.ClientVehicles.Count + " owned " + net.OwnedVehicles.Count);
+                var me = ActorManager.instance != null ? ActorManager.instance.player : null;
+                if (me != null && me.IsSeated() && me.seat != null && me.seat.vehicle != null)
+                {
+                    var v = me.seat.vehicle; int id = 0; var g = v.GetComponent<GuidComponent>(); if (g != null) id = g.guid;
+                    sb.Append(" me " + v.name + " seat " + v.seats.IndexOf(me.seat) + (me.seat.IsDriverSeat() ? " (driver)" : "")
+                        + " owned " + (net.OwnedVehicles.Contains(id) ? "yes" : "no") + " health " + Math.Round(v.health));
+                }
+                else sb.Append(" me on foot");
+                return sb.ToString();
+            }
+            catch (Exception e) { return "vehicles ? (" + e.Message + ")"; }
+        }
     }
 }
