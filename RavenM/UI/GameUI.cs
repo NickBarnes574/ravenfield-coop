@@ -315,10 +315,8 @@ namespace RavenM.UI
                                 vehiclePassengers += 1;
                             }
                         }
-                        if (vehiclePassengers > 0)
-                        {
-                            tag.text = $"{actor.name} + {vehiclePassengers}";
-                        }
+                        // Gate E (test 7): reset the tag when the passengers leave (it kept "+ 1").
+                        tag.text = vehiclePassengers > 0 ? $"{actor.name} + {vehiclePassengers}" : actor.name;
                         kv.usingDriverTag = true;
 
                     }

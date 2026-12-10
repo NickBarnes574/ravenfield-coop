@@ -1251,6 +1251,20 @@ namespace RavenM
                                     */
                                 }
 
+                                // Gate E (test 8): a guest who leaves while driving never sends LeaveSeat, and the
+                                // LeaveSeat prefix skips owned actors (we own it below), so the host never took the
+                                // vehicle back and could not drive it. Take it back here.
+                                if (IsHost && actor.IsSeated() && actor.seat != null && actor.seat.IsDriverSeat() && actor.seat.vehicle != null)
+                                {
+                                    var vguid = actor.seat.vehicle.GetComponent<GuidComponent>();
+                                    if (vguid != null)
+                                    {
+                                        OwnedVehicles.Add(vguid.guid);
+                                        actor.seat.vehicle.isInvulnerable = false;
+                                        Plugin.logger.LogInfo($"[Vehicle] {actor.name} left while driving {actor.seat.vehicle.name}: host takes it back");
+                                    }
+                                }
+
                                 {
                                     // Assume ownership so that we are allowed to kill the actor,
                                     // then release it so we don't try and send updates.
