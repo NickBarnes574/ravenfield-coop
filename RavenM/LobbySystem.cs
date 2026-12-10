@@ -1002,7 +1002,12 @@ namespace RavenM
                     // memory, Steam was killed and the host crashed. Leaving the lobby then needs no reload either.
                     bool same = true;
                     foreach (var mod in ModManager.instance.mods)
-                        if (mod.enabled != ServerMods.Contains(mod.workshopItemId)) { same = false; break; }
+                        if (mod.enabled != ServerMods.Contains(mod.workshopItemId))
+                        {
+                            same = false;
+                            Plugin.logger.LogInfo("Content reload needed: " + mod.workshopItemId + " " + mod.title + " enabled here " + mod.enabled + ", host " + ServerMods.Contains(mod.workshopItemId));
+                            break;
+                        }
                     if (same)
                     {
                         Plugin.logger.LogInfo("Server mods match the loaded mods; no content reload.");

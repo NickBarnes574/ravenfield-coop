@@ -122,6 +122,7 @@ namespace RavenM.DevSession
             var addr = new SteamNetworkingIPAddr();
             addr.Clear();
             ushort port = (ushort)(s.Port + 1);
+            // The match connection lives in RavenM's poll group like its own P2P ones.
             if (!s.BindLan) addr.SetIPv4(0x7F000001, port); else addr.m_port = port;
             gameSocket = SteamNetworkingSockets.CreateListenSocketIP(ref addr, 0, null);
             Log(gameSocket == HSteamListenSocket.Invalid ? "Could not listen for the match on port " + port : "Match listens on port " + port);
@@ -232,8 +233,11 @@ namespace RavenM.DevSession
         }
 
         // ---------- match connection hooks ----------
+        // Run 4 and 5: the host crashed natively inside steamclient a few seconds after the match socket was closed
+        // at ReturnToMenu (quit, and Restart). Hypothesis, not proven: closing/reopening the IP listen socket per match.
+        // The socket now opens once per lobby and stays until the lobby closes.
         [HarmonyPatch(typeof(IngameNetManager), nameof(IngameNetManager.OpenRelay))]
-        static class Relay { static void Postfix() { if (Active && Store.IsHost) OpenGameSocket(); } }
+        static class Relay { static void Postfix() { if (Active && Store.IsHost && gameSocket == HSteamListenSocket.Invalid) OpenGameSocket(); } }
 
         [HarmonyPatch(typeof(IngameNetManager), "ConnectP2P")]
         static class GuestConnect
@@ -246,7 +250,16 @@ namespace RavenM.DevSession
             }
         }
 
-        [HarmonyPatch(typeof(GameManager), nameof(GameManager.ReturnToMenu))]
-        static class BackToMenu { static void Postfix() { CloseGameSocket(); } }
+        // A finished match is no longer joinable: Reloaded's After Action Report keeps the host in the level, and the
+        // guest hot-joined an ended match (run 5). RavenM only clears "started" at ReturnToMenu.
+        [HarmonyPatch(typeof(VictoryUi), nameof(VictoryUi.EndGame))]
+        static class MatchOver
+        {
+            static void Postfix()
+            {
+                var ls = LobbySystem.instance;
+                if (ls != null && ls.InLobby && ls.IsLobbyOwner && GameManager.gameOver) { ls.SetLobbyDataDedup("started", "false"); Log("Match over: lobby no longer joinable"); }
+            }
+        }
     }
 }
