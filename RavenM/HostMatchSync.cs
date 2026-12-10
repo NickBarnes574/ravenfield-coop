@@ -22,6 +22,8 @@ namespace RavenM
             Overrides.Clear();
             Put("map", entry.GetName());
             Put("isOfficalMap", entry.IsOfficial().ToString());
+            // Gate D: guests end the match the way the host does (MatchEndSync), not by their own option.
+            Put("neverending", Options.GetToggle(OptionToggle.Id.NeverendingBattles).ToString());
             if (parameters == null) return;
             if (parameters.gameMode != null)
                 foreach (var kv in ls.BuiltInGameModeDict)
