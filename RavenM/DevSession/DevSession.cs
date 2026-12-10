@@ -368,10 +368,34 @@ namespace RavenM.DevSession
         }
 
         // ---------- panel ----------
+        // Nick 9 Dec: the panel was see-through (hard to read) and clicks went through to the menu behind it.
+        // Dev-only IMGUI, so a plain opaque dark window; while the mouse is over it the game's EventSystem is off.
+        GUIStyle winStyle;
+        UnityEngine.EventSystems.EventSystem blockedEvents;
+
         void OnGUI()
         {
             if (!show || cfgEnabled == null || !cfgEnabled.Value) return;
-            win = GUILayout.Window(0x5243, win, DrawWindow, "Co-op dev session (Gate B)", GUILayout.Width(460));
+            if (winStyle == null)
+            {
+                var tex = new Texture2D(1, 1); tex.SetPixel(0, 0, new Color(0.08f, 0.09f, 0.1f, 1f)); tex.Apply();   // opaque on purpose: readability over any menu
+                winStyle = new GUIStyle(GUI.skin.window);
+                winStyle.normal.background = tex; winStyle.onNormal.background = tex;
+                winStyle.focused.background = tex; winStyle.onFocused.background = tex;
+                winStyle.normal.textColor = winStyle.onNormal.textColor = Color.white;
+            }
+            win = GUILayout.Window(0x5243, win, DrawWindow, "Co-op dev session (Gate B)", winStyle, GUILayout.Width(460));
+        }
+
+        void LateUpdate() { BlockClicksUnderPanel(); }
+
+        void BlockClicksUnderPanel()
+        {
+            bool over = show && cfgEnabled != null && cfgEnabled.Value
+                && win.Contains(new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y));
+            var es = UnityEngine.EventSystems.EventSystem.current;
+            if (over && es != null && es.enabled) { es.enabled = false; blockedEvents = es; }
+            else if (!over && blockedEvents != null) { if (blockedEvents) blockedEvents.enabled = true; blockedEvents = null; }
         }
 
         void DrawWindow(int id)
