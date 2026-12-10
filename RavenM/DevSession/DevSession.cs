@@ -369,9 +369,8 @@ namespace RavenM.DevSession
 
         // ---------- panel ----------
         // Nick 9 Dec: the panel was see-through (hard to read) and clicks went through to the menu behind it.
-        // Dev-only IMGUI, so a plain opaque dark window; while the mouse is over it the game's EventSystem is off.
-        GUIStyle winStyle;
-        UnityEngine.EventSystems.EventSystem blockedEvents;
+        // Dev-only IMGUI, so a plain opaque dark window; an invisible uGUI blocker covers it (LateUpdate).
+        GUIStyle winStyle; bool placed;
 
         void OnGUI()
         {
@@ -384,18 +383,36 @@ namespace RavenM.DevSession
                 winStyle.focused.background = tex; winStyle.onFocused.background = tex;
                 winStyle.normal.textColor = winStyle.onNormal.textColor = Color.white;
             }
+            if (!placed) { placed = true; win.x = Mathf.Max(0, Screen.width - 520); }   // right side: RavenM's own lobby window sits top-left
             win = GUILayout.Window(0x5243, win, DrawWindow, "Co-op dev session (Gate B)", winStyle, GUILayout.Width(460));
         }
 
-        void LateUpdate() { BlockClicksUnderPanel(); }
+        // v2 (Nick 9 Dec): turning the EventSystem off left the menus dead. Instead an invisible uGUI image on a
+        // top canvas covers exactly the panel, so uGUI clicks under it hit nothing; controller and IMGUI are untouched.
+        GameObject blocker; RectTransform blockerRect;
 
-        void BlockClicksUnderPanel()
+        void LateUpdate()
         {
-            bool over = show && cfgEnabled != null && cfgEnabled.Value
-                && win.Contains(new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y));
-            var es = UnityEngine.EventSystems.EventSystem.current;
-            if (over && es != null && es.enabled) { es.enabled = false; blockedEvents = es; }
-            else if (!over && blockedEvents != null) { if (blockedEvents) blockedEvents.enabled = true; blockedEvents = null; }
+            bool on = show && cfgEnabled != null && cfgEnabled.Value;
+            if (on && blocker == null)
+            {
+                blocker = new GameObject("RavenM DevSession Click Blocker");
+                DontDestroyOnLoad(blocker);
+                var canvas = blocker.AddComponent<Canvas>();
+                canvas.renderMode = RenderMode.ScreenSpaceOverlay; canvas.sortingOrder = 32000;
+                blocker.AddComponent<UnityEngine.UI.GraphicRaycaster>();
+                var img = new GameObject("Area");
+                img.transform.SetParent(blocker.transform, false);
+                var image = img.AddComponent<UnityEngine.UI.Image>();
+                image.color = new Color(0f, 0f, 0f, 0f); image.raycastTarget = true;
+                blockerRect = img.GetComponent<RectTransform>();
+                blockerRect.anchorMin = blockerRect.anchorMax = blockerRect.pivot = Vector2.zero;
+            }
+            if (blocker == null) return;
+            if (blocker.activeSelf != on) blocker.SetActive(on);
+            if (!on) return;
+            blockerRect.anchoredPosition = new Vector2(win.x, Screen.height - win.y - win.height);
+            blockerRect.sizeDelta = new Vector2(win.width, win.height);
         }
 
         void DrawWindow(int id)

@@ -1149,7 +1149,9 @@ namespace RavenM
                         foreach (var vehicleInfo in slotInfo.All())
                         {
                             bool isDefault = true; // Default vehicle.
-                            int idx = Array.IndexOf(ActorManager.instance.defaultVehiclePrefabs, vehicleInfo);
+                            // Fork fix (Gate B): EA40 slots hold VehicleInfo, so comparing it with the GameObject[] always gave -1 and
+                            // vanilla vehicles were sent as modded index -1 (guest: ArgumentOutOfRange every frame, never starts).
+                            int idx = Array.IndexOf(ActorManager.instance.defaultVehiclePrefabs, vehicleInfo.prefab);
 
                             if (idx == -1)
                             {
@@ -1173,7 +1175,7 @@ namespace RavenM
                         foreach (var vInfo in slotInfo.All())
                         {
                             bool isDefault = true; // Default turret.
-                            int idx = Array.IndexOf(ActorManager.instance.defaultTurretPrefabs, vInfo);
+                            int idx = Array.IndexOf(ActorManager.instance.defaultTurretPrefabs, vInfo.prefab);   // fork fix, see vehicles
 
                             if (idx == -1)
                             {
@@ -1342,6 +1344,11 @@ namespace RavenM
 
                             int idx = int.Parse(vehicleInfo[2]);
                             GameObject prefab;
+                            if (idx < 0 || idx >= (bool.Parse(vehicleInfo[0]) ? ActorManager.instance.defaultVehiclePrefabs.Length : sortedModdedVehicles.Count))
+                            {
+                                Plugin.logger.LogWarning("Skipped unknown vehicle from host: " + vehicle_str);   // fork fix: never throw every frame
+                                continue;
+                            }
                             if (bool.Parse(vehicleInfo[0]))
                             {
                                 prefab = ActorManager.instance.defaultVehiclePrefabs[idx];
@@ -1383,13 +1390,21 @@ namespace RavenM
                             }
                             int idx = int.Parse(turretInfo[2]);
                             GameObject prefab;
+                            // Fork fix: the host indexes modded turrets in a name-sorted list; the guest used the unsorted one.
+                            var moddedTurrets = ModManager.AllTurretPrefabs().ToList();
+                            moddedTurrets.Sort((x, y) => x.name.CompareTo(y.name));
+                            if (idx < 0 || idx >= (bool.Parse(turretInfo[0]) ? ActorManager.instance.defaultTurretPrefabs.Length : moddedTurrets.Count))
+                            {
+                                Plugin.logger.LogWarning("Skipped unknown turret from host: " + turret_str);
+                                continue;
+                            }
                             if (bool.Parse(turretInfo[0]))
                             {
                                 prefab = ActorManager.instance.defaultTurretPrefabs[idx];
                             }
                             else
                             {
-                                prefab = ModManager.AllTurretPrefabs().ToList()[idx];
+                                prefab = moddedTurrets[idx];
                             }
                             teamInfo.AddTurret(type, (RarityTier)int.Parse(turretInfo[1]), VehicleInfo.GetFromPrefab(prefab));
                         }
