@@ -55,6 +55,10 @@ namespace RavenM.DevSession
         public string GuestName { get { var p = peers.Find(x => x.Welcomed); return p != null ? p.Name : null; } }
         public ulong GuestSteamId { get { var p = peers.Find(x => x.Welcomed); return p != null ? p.SteamId : 0; } }
         public ulong HostSteamId { get { return hostSteamId; } }
+        // COOP-01a (CoopApi)
+        public bool IsEnabled { get { return cfgEnabled != null && cfgEnabled.Value; } }
+        public string HostName { get { return hostName; } }
+        public int RoundTripMs { get { if (!IsHost) return rttMs; var p = peers.Find(x => x.Welcomed); return p != null ? p.RttMs : -1; } }
         ulong hostSteamId;
 
         // The remote end's SteamID as the connection authenticated it (0 = no Steam identity, e.g. an IP-only peer).
@@ -381,11 +385,13 @@ namespace RavenM.DevSession
             }
         }
 
+        bool coopTickFailed;
         void Update()
         {
             if (cfgEnabled == null) return;
             if (cfgEnabled.Value && Input.GetKeyDown(cfgPanelKey.Value) && (!cfgPanelCtrl.Value || Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))) show = !show;
             Content.ContentGate.Tick();
+            try { Coop.CoopSession.Tick(); } catch (Exception e) { if (!coopTickFailed) { coopTickFailed = true; Log("Coop tick failed: " + e); } }
             if (Current == State.Off || Current == State.Failed) return;
             // Gate F: frame times for the perf line (worst and average since the last snapshot).
             perfFrames++; perfTime += Time.unscaledDeltaTime; if (Time.unscaledDeltaTime > perfWorst) perfWorst = Time.unscaledDeltaTime;
@@ -654,6 +660,7 @@ namespace RavenM.DevSession
             sb.AppendLine("state packets sent " + IngameNetManager.StateSent + " received " + IngameNetManager.StateReceived
                 + " (mode " + LobbySystem.ActiveMode() + ", name '" + (GameModeBase.activeGameMode != null ? GameModeBase.activeGameMode.gameModeName : "-") + "')");
             sb.AppendLine("combat " + RavenM.Combat.HitAuthority.Summary() + (RavenM.Combat.HitAuthority.Enabled ? "" : " (host validated hits OFF)"));
+            sb.AppendLine("coop " + Coop.CoopSession.Model.Describe() + " api v" + Coop.CoopApi.ApiVersion);
             sb.AppendLine("lobby " + (DevLobby.Active ? "open" : "closed") + " members " + DevLobby.Store.MemberCount + " started " + DevLobby.Store.Get("started") + " guest_loaded " + DevLobby.Store.GetMember(DevLobby.Store.OtherId, "loaded"));
             if (DevLobby.Active && !DevLobby.Store.IsHost && LobbySystem.instance != null)
             {
