@@ -6,7 +6,7 @@ namespace RavenM.Coop
 {
     public static class CoopApi
     {
-        public const int ApiVersion = 7;   // v7 (COOP-03): SetMatchInfo, MatchInfo, HostEditing. v6 (COOP-02b): Content*. v5: AvatarSize/AvatarRgba. v4: HideRavenMUi. v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
+        public const int ApiVersion = 8;   // v8 (COOP-04a): PeerLoad, LoadBarrier, StartWithoutPeer. v7 (COOP-03): SetMatchInfo, MatchInfo, HostEditing. v6 (COOP-02b): Content*. v5: AvatarSize/AvatarRgba. v4: HideRavenMUi. v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
         // v2   // v2 (COOP-01b): Available no longer needs the dev panel; Host binds LAN and opens the match lobby; LanAddresses
 
         // COOP-01b: co-op can be started from Reloaded's screens. [DevSession] Enabled now only shows the diagnostics
@@ -149,6 +149,11 @@ namespace RavenM.Coop
         }
         public static string MatchInfo { get { return DevSession.DevLobby.Active ? DevSession.DevLobby.Store.Get(MatchKey) : ""; } }
         public static bool HostEditing { get { return DevSession.DevLobby.Active && DevSession.DevLobby.Store.Get(EditingKey) == "1"; } }
+
+        // COOP-04a: the loading barrier before the first deploy. PeerLoad: None, Loading, Ready.
+        public static string PeerLoad { get { return CoopSession.PeerLoad; } }
+        public static bool LoadBarrier { get { return CoopSession.LoadBarrier; } }
+        public static bool StartWithoutPeer() { return CoopSession.StartWithoutPeer(); }
 
         public static bool Leave()
         {

@@ -61,8 +61,40 @@ namespace RavenM.Coop
                 Plugin.logger.LogInfo("[Coop] " + before + " -> " + Model.Describe());
                 // COOP-02a: readiness is for one launch. A match starting (or the session ending) clears it, so after
                 // the match the guest readies again for the next one.
-                if (Model.Phase == CoopPhase.Loading || Model.Phase == CoopPhase.Off) SetReady(false);
+                if (Model.Phase == CoopPhase.Loading || Model.Phase == CoopPhase.Off) { SetReady(false); SkipLoadWait = false; }
             }
+        }
+
+        // ---------- COOP-04a loading barrier ----------
+        // RavenM's first deploy waits until every member's "ready" (set when its level has started) is "yes".
+        public static bool SkipLoadWait;
+        // The other player's level state: None (no other player), Loading, Ready.
+        public static string PeerLoad
+        {
+            get
+            {
+                if (!DevLobby.Active || !DevLobby.Store.OtherPresent) return "None";
+                return DevLobby.Store.GetMember(DevLobby.Store.OtherId, "ready") == "yes" ? "Ready" : "Loading";
+            }
+        }
+        static readonly System.Reflection.FieldInfo fAccepted = typeof(LoadoutUi).GetField("hasAcceptedLoadoutOnce", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        // True while this player's first deploy would be held because the other player is still loading.
+        public static bool LoadBarrier
+        {
+            get
+            {
+                if (SkipLoadWait || PeerLoad != "Loading") return false;
+                if (Model.Phase != CoopPhase.Deploying && Model.Phase != CoopPhase.Playing) return false;
+                try { if (LoadoutUi.instance == null || (bool)fAccepted.GetValue(LoadoutUi.instance)) return false; } catch { return false; }
+                return true;
+            }
+        }
+        public static bool StartWithoutPeer()
+        {
+            if (!DevLobby.Active || !DevLobby.Store.IsHost) return false;
+            SkipLoadWait = true;
+            Plugin.logger.LogInfo("[Coop] host starts without the guest (still loading)");
+            return true;
         }
 
         // ---------- COOP-02a readiness: guest member data "coop_ready" = "1", synced through the lobby shim ----------

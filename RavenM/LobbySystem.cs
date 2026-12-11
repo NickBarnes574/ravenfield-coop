@@ -88,7 +88,9 @@ namespace RavenM
                 if ((bool)typeof(LoadoutUi).GetField("hasAcceptedLoadoutOnce", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(LoadoutUi.instance))
                     return true;
 
-                // Wait for everyone to load in first.
+                // Wait for everyone to load in first. COOP-04a (Nick 11 Dec): the host may choose to start without a
+                // guest that is still loading (asked after 15 s by Reloaded); the guest then drops in when loaded.
+                if (!Coop.CoopSession.SkipLoadWait)
                 foreach (var memberId in LobbySystem.instance.GetLobbyMembers())
                 {
                     if (SteamMatchmaking.GetLobbyMemberData(LobbySystem.instance.ActualLobbyID, memberId, "ready") != "yes")
