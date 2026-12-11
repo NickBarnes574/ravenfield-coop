@@ -85,6 +85,11 @@ namespace RavenM.DevSession
         public static void Init(GameObject host, ConfigFile c)
         {
             instance = host.AddComponent<DevSession>();
+            // COOP-00 (11 Dec): the game's GameManager.OnApplicationQuit shuts the Steam API down, and Unity runs
+            // OnApplicationQuit in no fixed order. When it ran first, our goodbye called SteamNetworkingSockets after
+            // shutdown: the desktop froze on quit and the host saw "SteamNetworkingSockets shutdown" instead of
+            // "Game closed". wantsToQuit fires before any OnApplicationQuit, while Steam is still up.
+            Application.wantsToQuit += QuitFirst;
             var s = instance;
             s.cfgEnabled = c.Bind("DevSession", "Enabled", false, "Developer co-op harness (Milestone 02 Gate A). Ctrl+F10 opens the panel. Off = no listener, no session state.");
             s.cfgPort = c.Bind("DevSession", "Port", 27515, "UDP port the host listens on.");
@@ -307,7 +312,11 @@ namespace RavenM.DevSession
             sessionId = 0; myPeerId = 0; rttMs = -1; hostName = "";
         }
 
-        void OnApplicationQuit() { if (Current != State.Off) Disconnect("Game closed"); }
+        static bool QuitFirst()
+        {
+            try { if (instance != null && instance.Current != State.Off) instance.Disconnect("Game closed"); } catch { }
+            return true;
+        }
 
         // ---------- Steam connection events ----------
         void OnStatus(SteamNetConnectionStatusChangedCallback_t cb)
