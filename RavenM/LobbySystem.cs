@@ -1325,8 +1325,14 @@ namespace RavenM
             else if (SteamMatchmaking.GetLobbyMemberData(ActualLobbyID, SteamUser.GetSteamID(), "loaded") == "yes")
             {
                 var modeType = GetGameMode(SteamMatchmaking.GetLobbyData(ActualLobbyID, "gameMode"));
-                if (modeType != currentGameMode)  // FIXME: the game mode should be chosen after the map is selected?
+                // COOP-00 (11 Dec): an unknown or empty lobby mode gave None here, never equal to currentGameMode, so
+                // SetGameMode(reset) ran every frame in the guest's menu: native memory grew ~4 MB/s until Linux
+                // killed the game. Ignore None, and remember what we set.
+                if (modeType != BuiltInGameMode.None && modeType != currentGameMode)  // FIXME: the game mode should be chosen after the map is selected?
+                {
                     SetMenuGameMode(modeType);
+                    currentGameMode = modeType;
+                }
                 var isNightEnable = ParseLobbyBool(SteamMatchmaking.GetLobbyData(ActualLobbyID, "nightMode"));
                 InstantActionConfigMenu.instance.ToggleNight(isNightEnable);
                 nightToggle.isOn = isNightEnable;
