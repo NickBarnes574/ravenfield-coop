@@ -22,14 +22,16 @@ namespace RavenM.Coop
         static int orderSeq; static object sentRule;
 
         internal static Squad GuestSquad { get { return guestSquad; } }
-        internal static bool InCoopSpecOps
+        internal static bool InCoopSpecOps { get { return InCoopMatch && GameModeBase.activeGameMode is SpecOpsMode; } }
+
+        // COOP-04c step 2: squads per human in every mode (Battle etc.): the guest recruits host bots by calling them.
+        internal static bool InCoopMatch
         {
             get
             {
                 if (!DevLobby.Active || IngameNetManager.instance == null) return false;
                 var p = CoopSession.Model.Phase;
-                if (p != CoopPhase.Deploying && p != CoopPhase.Playing) return false;
-                return GameModeBase.activeGameMode is SpecOpsMode;
+                return (p == CoopPhase.Deploying || p == CoopPhase.Playing) && GameModeBase.activeGameMode != null;
             }
         }
 
@@ -69,7 +71,7 @@ namespace RavenM.Coop
 
         public static void Tick()
         {
-            if (!InCoopSpecOps) { if (guestSquad != null || splitIn != null) ResetLevel(); return; }
+            if (!InCoopMatch) { if (guestSquad != null || splitIn != null || published != "") ResetLevel(); return; }
             if (DevLobby.Store.IsHost) HostTick(); else GuestTick();
         }
 
@@ -96,8 +98,8 @@ namespace RavenM.Coop
                 guestSquad = null; guestLeader = null;
             }
 
-            // Split once per mission, when the team exists and the guest is in the level.
-            if (splitIn != so && so.attackerSquad != null && so.attackerActors != null && mine != null && guest != null && !guest.dead)
+            // Spec Ops: split once per mission, when the team exists and the guest is in the level.
+            if (so != null && splitIn != so && so.attackerSquad != null && so.attackerActors != null && mine != null && guest != null && !guest.dead)
             {
                 splitIn = so;
                 var ai = new List<Actor>();
@@ -105,10 +107,7 @@ namespace RavenM.Coop
                 int share = CoopSquadModel.GuestShare(ai.Count, true);
                 if (share > 0)
                 {
-                    guestSquad = new Squad(new List<Actor> { guest }, null, null, null, 0f);
-                    guestLeader = guest;
-                    guestSquad.engagementRule = mine.engagementRule;
-                    guestSquad.followersInvisibleToUnalertedSquads = mine.followersInvisibleToUnalertedSquads;
+                    MakeGuestSquad(guest, mine);
                     for (int i = ai.Count - share; i < ai.Count; i++) ai[i].controller.ChangeToSquad(guestSquad);
                     Plugin.logger.LogInfo("[Coop] squads split: host " + (ai.Count - share) + " AI, guest " + share + " AI");
                 }
@@ -125,15 +124,44 @@ namespace RavenM.Coop
             }
 
             // The guest's orders.
-            if (guestSquad == null || !DevLobby.Store.OtherPresent) return;
+            if (!DevLobby.Store.OtherPresent) return;
             SquadOrderMsg m;
             if (!SquadOrderMsg.TryDecode(DevLobby.Store.GetMember(DevLobby.Store.OtherId, OrderKey), out m) || !CoopSquadModel.IsNew(lastOrderSeq, m)) return;
             lastOrderSeq = m.Seq;
+            if (guestSquad == null && m.Kind != SquadOrderKind.Recruit) return;
             Apply(m);
+        }
+
+        static void MakeGuestSquad(Actor guest, Squad like)
+        {
+            guestSquad = new Squad(new List<Actor> { guest }, null, null, null, 0f);
+            guestLeader = guest;
+            if (like != null)
+            {
+                guestSquad.engagementRule = like.engagementRule;
+                guestSquad.followersInvisibleToUnalertedSquads = like.followersInvisibleToUnalertedSquads;
+            }
+        }
+
+        // Battle recruiting: the soldier the guest called joins the guest's squad (made on the first recruit).
+        static void Recruit(int id)
+        {
+            Actor a;
+            var guest = GuestActor();
+            var mine = FpsActorController.instance != null ? FpsActorController.instance.playerSquad : null;
+            if (guest == null || guest.dead) { Plugin.logger.LogInfo("[Coop] guest recruit " + id + ": guest not in the level"); return; }
+            if (!IngameNetManager.instance.ClientActors.TryGetValue(id, out a) || a == null) { Plugin.logger.LogInfo("[Coop] guest recruit " + id + ": unknown soldier"); return; }
+            if (a.dead || !a.aiControlled || a.team != guest.team || a.controller == null) { Plugin.logger.LogInfo("[Coop] guest recruit " + a.name + ": not a living friendly bot"); return; }
+            if (mine != null && mine.members.Contains(a.controller)) { Plugin.logger.LogInfo("[Coop] guest recruit " + a.name + ": already in the host's squad"); return; }
+            if (guestSquad == null || guestLeader != guest) MakeGuestSquad(guest, null);
+            if (guestSquad.members.Contains(a.controller)) return;
+            a.controller.ChangeToSquad(guestSquad);
+            Plugin.logger.LogInfo("[Coop] guest recruited " + a.name + " (" + (guestSquad.members.Count - 1) + " AI)");
         }
 
         static void Apply(SquadOrderMsg m)
         {
+            if (m.Kind == SquadOrderKind.Recruit) { try { Recruit(m.Vehicle); } catch (System.Exception e) { Plugin.logger.LogWarning("[Coop] guest recruit failed: " + e.Message); } return; }
             Vehicle v = null;
             if (CoopSquadModel.NeedsVehicle(m.Kind))
             {
@@ -178,18 +206,63 @@ namespace RavenM.Coop
             else if (!Equals(rule, sentRule)) { sentRule = rule; SendOrder(Equals(rule, Squad.EngagementRule.HoldFire) ? SquadOrderKind.HoldFire : SquadOrderKind.FireAtWill, Vector3.zero, null); }
         }
 
-        internal static void SendOrder(SquadOrderKind k, Vector3 p, Vehicle v)
+        internal static void SendOrder(SquadOrderKind k, Vector3 p, Vehicle v) { SendOrder(k, p, v, -1); }
+
+        internal static void SendOrder(SquadOrderKind k, Vector3 p, Vehicle v, int actorId)
         {
-            if (!InCoopSpecOps || DevLobby.Store.IsHost) return;
+            if (!InCoopMatch || DevLobby.Store.IsHost) return;
             var m = new SquadOrderMsg { Seq = ++orderSeq, Kind = k, X = p.x, Y = p.y, Z = p.z, Vehicle = -1 };
             if (v != null) { var g = v.GetComponent<GuidComponent>(); if (g == null) return; m.Vehicle = g.guid; }
+            if (actorId >= 0) m.Vehicle = actorId;
             try { Steamworks.SteamMatchmaking.SetLobbyMemberData(DevLobby.LobbyId, OrderKey, m.Encode()); }
             catch (System.Exception e) { Plugin.logger.LogWarning("[Coop] squad order not sent: " + e.Message); return; }
             Plugin.logger.LogInfo("[Coop] squad order sent: " + m.Encode());
         }
 
+        // Guest: the game's "call to squad" only takes its own AI, and every bot here is the host's. Pick the friendly
+        // bot the guest aims at (same rule as the game) and ask the host. Returns false = nobody aimed at.
+        internal static bool GuestCallToSquad()
+        {
+            if (!InCoopMatch || DevLobby.Store.IsHost) return false;
+            var ctrl = FpsActorController.instance;
+            var cam = GameManager.GetMainCamera();
+            if (ctrl == null || ctrl.actor == null || cam == null) return false;
+            Vector3 o = cam.transform.position, f = cam.transform.forward;
+            Actor best = null; float bestScore = float.MaxValue;
+            var mine = new HashSet<Actor>(GuestSquadMembers);
+            foreach (var kv in IngameNetManager.instance.ClientActors)
+            {
+                var a = kv.Value;
+                if (a == null || a.dead || a == ctrl.actor || a.team != ctrl.actor.team || mine.Contains(a) || CoopApi.IsHuman(a)) continue;
+                Vector3 c = a.CenterPosition();
+                float along = Vector3.Dot(c - o, f);
+                float off = Vector3.Distance(o + f * along, c);
+                if (!CoopSquadModel.RecruitCandidate(along, off)) continue;
+                float sc = CoopSquadModel.RecruitScore(along, off);
+                if (sc >= bestScore) continue;
+                if (Physics.Linecast(o, c, 1)) continue;   // same check as the game (default layer)
+                best = a; bestScore = sc;
+            }
+            if (best == null) return false;
+            var g = best.GetComponent<GuidComponent>();
+            if (g == null) return false;
+            SendOrder(SquadOrderKind.Recruit, best.Position(), null, g.guid);
+            return true;
+        }
+
         // A session ending or a new level: forget everything (CoopSession phase change).
         public static void Reset() { ResetLevel(); orderSeq = 0; }
+    }
+
+    [HarmonyPatch(typeof(FpsActorController), "CallToSquad")]
+    static class CoopCallToSquadPatch
+    {
+        static bool Prefix(ref bool __result)
+        {
+            if (!CoopSquads.GuestCallToSquad()) return true;
+            __result = true;
+            return false;
+        }
     }
 
     // Guest: every way the game gives a squad order ends in one of these (keys, squad wheel, maps).

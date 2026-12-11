@@ -8,14 +8,14 @@ using System.Globalization;
 
 namespace RavenM.Coop
 {
-    public enum SquadOrderKind { Follow, Move, Enter, Commandeer, Exit, HoldFire, FireAtWill }
+    public enum SquadOrderKind { Follow, Move, Enter, Commandeer, Exit, HoldFire, FireAtWill, Recruit }
 
     public struct SquadOrderMsg
     {
         public int Seq;
         public SquadOrderKind Kind;
         public float X, Y, Z;
-        public int Vehicle;      // RavenM vehicle id, -1 = none
+        public int Vehicle;      // RavenM vehicle id (Recruit: the soldier's actor id), -1 = none
 
         public string Encode()
         {
@@ -64,6 +64,13 @@ namespace RavenM.Coop
         public static bool IsNew(int lastApplied, SquadOrderMsg m) { return m.Seq != lastApplied && m.Seq > 0; }
 
         // Orders that need a vehicle are dropped without one.
+        // Battle recruiting (COOP-04c step 2): the guest aims at a friendly bot and calls it, like the game's own
+        // "call to squad": within 60 m, within 2 m of the aim line. along = distance along the aim line,
+        // off = distance from it. Lower score = better pick (the game takes the nearest along the line).
+        public const float RecruitRange = 60f, RecruitOff = 2f;
+        public static bool RecruitCandidate(float along, float off) { return along > 0.5f && along <= RecruitRange && off <= RecruitOff; }
+        public static float RecruitScore(float along, float off) { return along + off * 4f; }
+
         public static bool NeedsVehicle(SquadOrderKind k) { return k == SquadOrderKind.Enter || k == SquadOrderKind.Commandeer || k == SquadOrderKind.Exit; }
     }
 }

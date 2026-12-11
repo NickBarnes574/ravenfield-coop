@@ -41,6 +41,15 @@ static class CoopSquadTests
         T(!CoopSquadModel.IsNew(0, new SquadOrderMsg { Seq = 0 }), "seq 0 = nothing sent");
         T(CoopSquadModel.NeedsVehicle(SquadOrderKind.Exit) && !CoopSquadModel.NeedsVehicle(SquadOrderKind.Follow), "vehicle needs");
 
+        // Battle recruiting.
+        T(CoopSquadModel.RecruitCandidate(20f, 1f), "aimed bot at 20 m is a candidate");
+        T(!CoopSquadModel.RecruitCandidate(70f, 0f), "beyond 60 m is not");
+        T(!CoopSquadModel.RecruitCandidate(20f, 3f), "3 m off the aim line is not");
+        T(!CoopSquadModel.RecruitCandidate(-5f, 0f), "behind the player is not");
+        T(CoopSquadModel.RecruitScore(10f, 0.2f) < CoopSquadModel.RecruitScore(30f, 0.2f), "nearer wins");
+        SquadOrderMsg r;
+        T(SquadOrderMsg.TryDecode(new SquadOrderMsg { Seq = 3, Kind = SquadOrderKind.Recruit, Vehicle = 42 }.Encode(), out r) && r.Kind == SquadOrderKind.Recruit && r.Vehicle == 42, "recruit round-trips with the actor id");
+        T(!CoopSquadModel.NeedsVehicle(SquadOrderKind.Recruit), "recruit needs no vehicle");
         Console.WriteLine("CoopSquad: " + (checks - fails) + "/" + checks + " passed");
         return fails == 0 ? 0 : 1;
     }
