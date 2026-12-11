@@ -27,6 +27,7 @@ namespace RavenM.DevSession
 
         ConfigEntry<bool> cfgEnabled, cfgBindLan, cfgAllowWithoutAuth;
         ConfigEntry<int> cfgPort, cfgFakeRtt;
+        ConfigEntry<KeyCode> cfgPanelKey; ConfigEntry<bool> cfgPanelCtrl;
         ConfigEntry<float> cfgFakeLoss;
         ConfigEntry<string> cfgAddress;
 
@@ -90,6 +91,9 @@ namespace RavenM.DevSession
             s.cfgBindLan = c.Bind("DevSession", "BindLan", false, "Host listens on all interfaces (LAN) instead of 127.0.0.1 only. Unauthenticated dev traffic: only on a trusted network.");
             s.cfgAddress = c.Bind("DevSession", "HostAddress", "127.0.0.1:27515", "Address the guest connects to.");
             s.cfgAllowWithoutAuth = c.Bind("DevSession", "AllowWithoutAuth", false, "Let IP connections skip Steam certificate auth (needed if two copies on one account fail to authenticate). Dev only.");
+            // COOP-00: KDE Plasma (Bazzite) takes Ctrl+F10 for its own window overview, so the key is configurable.
+            s.cfgPanelKey = c.Bind("DevSession", "PanelKey", KeyCode.F10, "Key that opens the dev panel (with Ctrl if PanelNeedsCtrl).");
+            s.cfgPanelCtrl = c.Bind("DevSession", "PanelNeedsCtrl", true, "The panel key needs Ctrl held. Set false (or pick another PanelKey) if your desktop uses Ctrl+F10 itself, e.g. KDE.");
             s.cfgFakeRtt = c.Bind("DevSession", "FakeExtraRttMs", 0, "COOP-00 test only: Steam networking adds this much round-trip delay (half each way) to every connection this copy makes. 0 = off. Applied when you press Host or Connect.");
             s.cfgFakeLoss = c.Bind("DevSession", "FakeLossPercent", 0f, "COOP-00 test only: Steam networking drops this percentage of packets in each direction on this copy. 0 = off. Applied when you press Host or Connect.");
             s.addressField = s.cfgAddress.Value;
@@ -358,7 +362,7 @@ namespace RavenM.DevSession
         void Update()
         {
             if (cfgEnabled == null) return;
-            if (cfgEnabled.Value && Input.GetKeyDown(KeyCode.F10) && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))) show = !show;
+            if (cfgEnabled.Value && Input.GetKeyDown(cfgPanelKey.Value) && (!cfgPanelCtrl.Value || Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))) show = !show;
             Content.ContentGate.Tick();
             if (Current == State.Off || Current == State.Failed) return;
             // Gate F: frame times for the perf line (worst and average since the last snapshot).
