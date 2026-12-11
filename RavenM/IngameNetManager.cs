@@ -1748,6 +1748,11 @@ namespace RavenM
 
                                     var seat = vehicle.seats[enterSeatPacket.SeatId];
 
+                                    // COOP-04d: two humans picked the same seat at the same moment. The host keeps it; the
+                                    // guest's player moves to the next free seat (or gets out) and tells the host as usual.
+                                    if (Coop.CoopSeats.Contested(actor, seat))
+                                        break;
+
                                     // TODO: Is it possible to switch into vehicles without getting out first?
                                     if (actor.IsSeated())
                                     {
