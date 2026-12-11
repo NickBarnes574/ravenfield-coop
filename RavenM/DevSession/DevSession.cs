@@ -633,6 +633,13 @@ namespace RavenM.DevSession
                 + " (mode " + LobbySystem.ActiveMode() + ", name '" + (GameModeBase.activeGameMode != null ? GameModeBase.activeGameMode.gameModeName : "-") + "')");
             sb.AppendLine("combat " + RavenM.Combat.HitAuthority.Summary() + (RavenM.Combat.HitAuthority.Enabled ? "" : " (host validated hits OFF)"));
             sb.AppendLine("lobby " + (DevLobby.Active ? "open" : "closed") + " members " + DevLobby.Store.MemberCount + " started " + DevLobby.Store.Get("started") + " guest_loaded " + DevLobby.Store.GetMember(DevLobby.Store.OtherId, "loaded"));
+            if (DevLobby.Active && !DevLobby.Store.IsHost && LobbySystem.instance != null)
+            {
+                // Why a guest in the menu is (not) following the host's start (COOP-00 G3).
+                var ls = LobbySystem.instance;
+                sb.AppendLine("follow in_menu " + GameManager.IsInMainMenu() + " ia_menu " + (InstantActionConfigMenu.instance != null) + " data_ready " + ls.LobbyDataReady
+                    + " chat_only " + ls.isChatOnlyLobby + " own_loaded " + DevLobby.Store.GetMember(DevLobby.Store.SelfId, "loaded") + " content_ready " + (ModManager.instance != null && ModManager.instance.contentHasFinishedLoading));
+            }
             sb.AppendLine(PerfLine());
             sb.AppendLine("last " + LastError);
             return sb.ToString();

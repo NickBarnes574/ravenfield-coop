@@ -1135,7 +1135,14 @@ namespace RavenM
                 return;
             // Gate F: the stock Instant Action menu may not exist yet (host opened the lobby from Reloaded's main menu
             // right after launch): Update threw a NullReferenceException every frame until it did (548x).
-            if (InstantActionConfigMenu.instance == null || MainMenu.instance == null)
+            if (MainMenu.instance == null)
+                return;
+            // COOP-00 G3 (11 Dec): InstantActionConfigMenu.instance is set in Awake, i.e. only once the stock IA page has
+            // been opened in this menu scene. A guest sent back to the menu while a Reloaded screen covered it never got
+            // that page opened, so this returned forever and the guest never followed the host's next start. Open it first.
+            if (InstantActionConfigMenu.instance == null && InLobby && !IsLobbyOwner && GameManager.IsInMainMenu())
+                MainMenu.instance.OpenPageIndex(MainMenu.PAGE_INSTANT_ACTION);
+            if (InstantActionConfigMenu.instance == null)
                 return;
 
             if (Input.GetKeyDown(KeyCode.M) && !InLobby)
