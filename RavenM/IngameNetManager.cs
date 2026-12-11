@@ -861,7 +861,7 @@ namespace RavenM
             SteamNetConnectionRealTimeStatus_t pStats = new SteamNetConnectionRealTimeStatus_t();
             SteamNetConnectionRealTimeLaneStatus_t pLanes = new SteamNetConnectionRealTimeLaneStatus_t();
             SteamNetworkingSockets.GetConnectionRealTimeStatus(C2SConnection, ref pStats, 0, ref pLanes);
-            GUI.Label(new Rect(10, 80, 200, 40), $"Ping: {pStats.m_nPing} ms");
+            if (!Coop.CoopApi.HideRavenMUi) GUI.Label(new Rect(10, 80, 200, 40), $"Ping: {pStats.m_nPing} ms");
 
             if (Settings.debugMode.Value && _showSpecificOutbound)
             {

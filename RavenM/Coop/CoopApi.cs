@@ -6,7 +6,7 @@ namespace RavenM.Coop
 {
     public static class CoopApi
     {
-        public const int ApiVersion = 3;   // v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
+        public const int ApiVersion = 4;   // v4: HideRavenMUi. v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
         // v2   // v2 (COOP-01b): Available no longer needs the dev panel; Host binds LAN and opens the match lobby; LanAddresses
 
         // COOP-01b: co-op can be started from Reloaded's screens. [DevSession] Enabled now only shows the diagnostics
@@ -61,6 +61,10 @@ namespace RavenM.Coop
             if (ds == null || CoopSession.Model.Phase != CoopPhase.Off || string.IsNullOrEmpty(address)) return false;
             ds.Connect(address.Trim()); return true;
         }
+        // Nick 11 Dec: Reloaded draws the co-op UI, so RavenM's own lobby panel, Multiplayer button, chat window, ping
+        // label and startup hint stay hidden (ping markers, name tags and the F10 diagnostics panel remain).
+        public static bool HideRavenMUi { get; set; }
+
         // COOP-02a readiness (guest says ready; host launches only with a ready guest). Cleared when a match loads.
         public static bool LocalReady { get { return CoopSession.LocalReady; } }
         public static bool PeerReady { get { return CoopSession.PeerReady; } }

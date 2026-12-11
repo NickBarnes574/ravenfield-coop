@@ -1145,7 +1145,7 @@ namespace RavenM
             if (InstantActionConfigMenu.instance == null)
                 return;
 
-            if (Input.GetKeyDown(KeyCode.M) && !InLobby)
+            if (Input.GetKeyDown(KeyCode.M) && !InLobby && !Coop.CoopApi.HideRavenMUi)
             {
                 if (GUIStack.Count == 0)
                     GUIStack.Push(GUIStackState.Main);
@@ -1576,6 +1576,7 @@ namespace RavenM
 
         private void OnGUI()
         {
+            if (Coop.CoopApi.HideRavenMUi) return;
             if (GameManager.instance == null || GameManager.IsIngame(out _) && (Settings.showInLobbyMenuAtPauseMenu.Value ? (IngameMenuUi.instance != null && !IngameMenuUi.instance.canvas.enabled) : (LoadoutUi.instance != null && LoadoutUi.HasBeenClosed())))
                 return;
 
