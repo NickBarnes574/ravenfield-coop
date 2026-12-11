@@ -6,7 +6,7 @@ namespace RavenM.Coop
 {
     public static class CoopApi
     {
-        public const int ApiVersion = 8;   // v8 (COOP-04a): PeerLoad, LoadBarrier, StartWithoutPeer. v7 (COOP-03): SetMatchInfo, MatchInfo, HostEditing. v6 (COOP-02b): Content*. v5: AvatarSize/AvatarRgba. v4: HideRavenMUi. v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
+        public const int ApiVersion = 9;   // v9: HumanActors, IsHuman (HideRavenMUi also stops RavenM name tags). v8 (COOP-04a): PeerLoad, LoadBarrier, StartWithoutPeer. v7 (COOP-03): SetMatchInfo, MatchInfo, HostEditing. v6 (COOP-02b): Content*. v5: AvatarSize/AvatarRgba. v4: HideRavenMUi. v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
         // v2   // v2 (COOP-01b): Available no longer needs the dev panel; Host binds LAN and opens the match lobby; LanAddresses
 
         // COOP-01b: co-op can be started from Reloaded's screens. [DevSession] Enabled now only shows the diagnostics
@@ -154,6 +154,26 @@ namespace RavenM.Coop
         public static string PeerLoad { get { return CoopSession.PeerLoad; } }
         public static bool LoadBarrier { get { return CoopSession.LoadBarrier; } }
         public static bool StartWithoutPeer() { return CoopSession.StartWithoutPeer(); }
+
+        // v9: the other human players in this match (remote actors RavenM drives for them; never AI, never the local
+        // player). Game Actor objects: position, facing, health (synced in actor packets), dead, seat.
+        public static Actor[] HumanActors
+        {
+            get
+            {
+                var list = new System.Collections.Generic.List<Actor>();
+                var net = IngameNetManager.instance;
+                if (net == null || net.ClientActors == null) return list.ToArray();
+                foreach (var a in net.ClientActors.Values) if (IsHuman(a)) list.Add(a);
+                return list.ToArray();
+            }
+        }
+        public static bool IsHuman(Actor a)
+        {
+            if (a == null) return false;
+            var c = a.controller as NetActorController;
+            return c != null && (c.Flags & (int)ActorStateFlags.AiControlled) == 0;
+        }
 
         public static bool Leave()
         {

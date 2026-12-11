@@ -155,7 +155,8 @@ namespace RavenM.UI
         {
             bool settingsNameTagEnabled = LobbySystem.instance.nameTagsEnabled;
             nameTagsEnabled = (Settings.showIngameUI.Value && settingsNameTagEnabled);
-            if (!nameTagsEnabled)
+            // Reloaded draws its own player identification (CoopApi v9): no RavenM tags, the actor and its name stay.
+            if (!nameTagsEnabled || Coop.CoopApi.HideRavenMUi)
             {
                 return;
             }
