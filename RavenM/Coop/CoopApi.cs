@@ -6,7 +6,7 @@ namespace RavenM.Coop
 {
     public static class CoopApi
     {
-        public const int ApiVersion = 10;   // v10 (COOP-04b): CoordinatedInsert, InsertGate, InsertReady, PeerInsertReady, Inserted, InsertPending, SetInsertReady, InsertNow. v9: HumanActors, IsHuman (HideRavenMUi also stops RavenM name tags). v8 (COOP-04a): PeerLoad, LoadBarrier, StartWithoutPeer. v7 (COOP-03): SetMatchInfo, MatchInfo, HostEditing. v6 (COOP-02b): Content*. v5: AvatarSize/AvatarRgba. v4: HideRavenMUi. v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
+        public const int ApiVersion = 11;   // v11 (COOP-04c): GuestSquad, SetCallsign, PeerCallsign. v10 (COOP-04b): CoordinatedInsert, InsertGate, InsertReady, PeerInsertReady, Inserted, InsertPending, SetInsertReady, InsertNow. v9: HumanActors, IsHuman (HideRavenMUi also stops RavenM name tags). v8 (COOP-04a): PeerLoad, LoadBarrier, StartWithoutPeer. v7 (COOP-03): SetMatchInfo, MatchInfo, HostEditing. v6 (COOP-02b): Content*. v5: AvatarSize/AvatarRgba. v4: HideRavenMUi. v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
         // v2   // v2 (COOP-01b): Available no longer needs the dev panel; Host binds LAN and opens the match lobby; LanAddresses
 
         // COOP-01b: co-op can be started from Reloaded's screens. [DevSession] Enabled now only shows the diagnostics
@@ -166,6 +166,13 @@ namespace RavenM.Coop
         public static bool InsertPending { get { return CoopInsert.Pending; } }
         public static void SetInsertReady(bool ready) { if (CoopInsert.Gate && !CoopInsert.Inserted) { CoopInsert.SetLocalReady(ready); CoopInsert.Pending = ready; } }
         public static bool InsertNow() { return CoopInsert.InsertNow(); }
+
+        // v11 (COOP-04c): squads per human in co-op Spec Ops. GuestSquad = the AI the guest leads (the host runs them;
+        // on the guest these are also its local squad). Callsigns are each player's own (member data), so the host can
+        // name the guest's squad "<guest callsign>-2.." and both screens agree.
+        public static Actor[] GuestSquad { get { return CoopSquads.GuestSquadMembers; } }
+        public static void SetCallsign(string callsign) { CoopSquads.SetCallsign(callsign); }
+        public static string PeerCallsign { get { return CoopSquads.PeerCallsign; } }
 
         // v9: the other human players in this match (remote actors RavenM drives for them; never AI, never the local
         // player). Game Actor objects: position, facing, health (synced in actor packets), dead, seat.

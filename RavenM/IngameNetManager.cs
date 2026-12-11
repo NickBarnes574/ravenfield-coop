@@ -1380,6 +1380,12 @@ namespace RavenM
                                         if (ClientActors.ContainsKey(actor_packet.Id))
                                         {
                                             actor = ClientActors[actor_packet.Id];
+                                            // COOP-04c: names change after creation (Spec Ops callsigns, per-player squads).
+                                            if (actor != null && actor_packet.Name != null && actor.name != actor_packet.Name)
+                                            {
+                                                actor.name = actor_packet.Name;
+                                                try { if (actor.scoreboardEntry != null) actor.scoreboardEntry.UpdateNameLabel(); } catch { }
+                                            }
                                         }
                                         else
                                         {
@@ -2023,7 +2029,8 @@ namespace RavenM
                                                         if (actor != FpsActorController.instance.actor && actor.team == FpsActorController.instance.actor.team)
                                                         {
                                                             attackers.Add(actor);
-                                                            FpsActorController.instance.playerSquad.AddMember(actor.controller);
+                                                            // COOP-04c: in a co-op session the guest's squad is only the AI the host gives it (CoopSquads).
+                                                            if (!DevSession.DevLobby.Active) FpsActorController.instance.playerSquad.AddMember(actor.controller);
                                                         }
                                                     }
                                                     specOpsObj.attackerActors = attackers.ToArray();

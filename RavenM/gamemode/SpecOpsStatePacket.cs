@@ -61,7 +61,8 @@ namespace RavenM
                 if (actor.team == player.team)
                 {
                     attackers.Add(actor);
-                    FpsActorController.instance.playerSquad.AddMember(actor.controller);
+                    // COOP-04c: in a co-op session the guest's squad is only the AI the host gives it (CoopSquads).
+                    if (!DevSession.DevLobby.Active) FpsActorController.instance.playerSquad.AddMember(actor.controller);
                 }
             }
             var specOpsObj = (GameModeBase.activeGameMode as SpecOpsMode);
