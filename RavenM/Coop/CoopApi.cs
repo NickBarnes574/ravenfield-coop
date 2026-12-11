@@ -6,14 +6,17 @@ namespace RavenM.Coop
 {
     public static class CoopApi
     {
-        public const int ApiVersion = 1;
+        public const int ApiVersion = 2;   // v2 (COOP-01b): Available no longer needs the dev panel; Host binds LAN and opens the match lobby; LanAddresses
 
-        // The dev transport exists and is switched on in RavenM.cfg ([DevSession] Enabled). Until COOP-01b the
-        // co-op UI only shows when this is true.
+        // COOP-01b: co-op can be started from Reloaded's screens. [DevSession] Enabled now only shows the diagnostics
+        // panel (F10); ordinary startup stays network-inactive until the player presses Host or Join.
         public static bool Available
         {
-            get { var ds = DevSession.DevSession.instance; return ds != null && ds.IsEnabled; }
+            get { return DevSession.DevSession.instance != null; }
         }
+
+        // This computer's LAN IPv4 addresses, comma separated: what the host reads out to the guest.
+        public static string LanAddresses { get { return DevSession.DevSession.LanAddresses(); } }
 
         // CoopPhase name: Off, Hosting, Connecting, Lobby, Checking, Loading, Deploying, Playing, Results, Returning, Closing.
         public static string Phase { get { return CoopSession.Model.Phase.ToString(); } }
@@ -40,13 +43,21 @@ namespace RavenM.Coop
         public static bool Host()
         {
             var ds = DevSession.DevSession.instance;
-            if (ds == null || !ds.IsEnabled || CoopSession.Model.Phase != CoopPhase.Off) return false;
-            ds.Host(); return true;
+            if (ds == null || CoopSession.Model.Phase != CoopPhase.Off) return false;
+            // Decision 2 (Nick 10 Dec): direct-IP LAN, so a production host always listens on the LAN, and the match
+            // lobby opens at once (a guest that joins later gets the lobby state on welcome).
+            ds.Host(true);
+            if (ds.Current == DevSession.DevSession.State.Hosting)
+            {
+                try { DevSession.DevLobby.OpenAsHost(); }
+                catch (System.Exception e) { Plugin.logger.LogError("[Coop] opening the match lobby failed: " + e); ds.Disconnect("Lobby failed"); ds.LastError = "Could not open the match lobby"; return false; }
+            }
+            return true;
         }
         public static bool Join(string address)
         {
             var ds = DevSession.DevSession.instance;
-            if (ds == null || !ds.IsEnabled || CoopSession.Model.Phase != CoopPhase.Off || string.IsNullOrEmpty(address)) return false;
+            if (ds == null || CoopSession.Model.Phase != CoopPhase.Off || string.IsNullOrEmpty(address)) return false;
             ds.Connect(address.Trim()); return true;
         }
         public static bool Leave()

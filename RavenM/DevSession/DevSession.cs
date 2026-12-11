@@ -50,7 +50,7 @@ namespace RavenM.DevSession
         // Used by DevLobby (Gate B).
         public uint SessionId { get { return sessionId; } }
         public int Port { get { return cfgPort.Value; } }
-        public bool BindLan { get { return cfgBindLan.Value; } }
+        public bool BindLan { get { return IsHost && Current != State.Off ? hostLan : cfgBindLan.Value; } }   // COOP-01b: the match socket follows how this session was hosted
         public string HostAddress { get { return cfgAddress.Value; } }
         public string GuestName { get { var p = peers.Find(x => x.Welcomed); return p != null ? p.Name : null; } }
         public ulong GuestSteamId { get { var p = peers.Find(x => x.Welcomed); return p != null ? p.SteamId : 0; } }
@@ -95,7 +95,7 @@ namespace RavenM.DevSession
             // "Game closed". wantsToQuit fires before any OnApplicationQuit, while Steam is still up.
             Application.wantsToQuit += QuitFirst;
             var s = instance;
-            s.cfgEnabled = c.Bind("DevSession", "Enabled", false, "Developer co-op harness (Milestone 02 Gate A). Ctrl+F10 opens the panel. Off = no listener, no session state.");
+            s.cfgEnabled = c.Bind("DevSession", "Enabled", false, "Developer diagnostics panel (F10, see PanelKey). Co-op itself starts from Reloaded's Instant Action > Co-op screens; nothing listens until you Host or Join.");
             s.cfgPort = c.Bind("DevSession", "Port", 27515, "UDP port the host listens on.");
             s.cfgBindLan = c.Bind("DevSession", "BindLan", false, "Host listens on all interfaces (LAN) instead of 127.0.0.1 only. Unauthenticated dev traffic: only on a trusted network.");
             s.cfgAddress = c.Bind("DevSession", "HostAddress", "127.0.0.1:27515", "Address the guest connects to.");
@@ -260,7 +260,9 @@ namespace RavenM.DevSession
                 ESteamNetworkingConfigDataType.k_ESteamNetworkingConfig_Int32, (IntPtr)(&value));
         }
 
-        public void Host()
+        public void Host() { Host(cfgBindLan.Value); }
+        bool hostLan;
+        public void Host(bool lan)
         {
             if (Current != State.Off && Current != State.Failed) return;
             try
@@ -268,15 +270,15 @@ namespace RavenM.DevSession
                 EnsureCallback(); ApplyNetSim();
                 var addr = new SteamNetworkingIPAddr();
                 addr.Clear();
-                if (!cfgBindLan.Value) addr.SetIPv4(0x7F000001, (ushort)cfgPort.Value);   // 127.0.0.1
+                if (!lan) addr.SetIPv4(0x7F000001, (ushort)cfgPort.Value);   // 127.0.0.1
                 else addr.m_port = (ushort)cfgPort.Value;
                 listen = SteamNetworkingSockets.CreateListenSocketIP(ref addr, 0, null);
                 if (listen == HSteamListenSocket.Invalid) { SetState(State.Failed, "Could not listen on port " + cfgPort.Value + " (in use?)"); return; }
                 poll = SteamNetworkingSockets.CreatePollGroup();
                 sessionId = (uint)rng.Next(1, int.MaxValue);
-                IsHost = true; peers.Clear(); msgsIn = msgsOut = dropped = 0; LastError = "";
+                IsHost = true; hostLan = lan; peers.Clear(); msgsIn = msgsOut = dropped = 0; LastError = "";
                 SetState(State.Hosting);
-                Log("Hosting session " + sessionId.ToString("X8") + " on " + (cfgBindLan.Value ? "all interfaces" : "127.0.0.1") + ":" + cfgPort.Value);
+                Log("Hosting session " + sessionId.ToString("X8") + " on " + (lan ? "all interfaces" : "127.0.0.1") + ":" + cfgPort.Value);
             }
             catch (Exception e) { SetState(State.Failed, "Host failed: " + e.Message); Teardown(); }
         }
@@ -567,7 +569,7 @@ namespace RavenM.DevSession
             GUILayout.Label("State: " + Current + (IsHost && Current != State.Off ? " (host)" : Current != State.Off && Current != State.Failed ? " (guest)" : ""));
             if (sessionId != 0) GUILayout.Label("Session " + sessionId.ToString("X8") + (IsHost ? "  ·  guests " + peers.FindAll(x => x.Welcomed).Count + "/" + MaxGuests : "  ·  peer " + myPeerId + "  ·  host " + hostName));
             if (Current == State.Connected) GUILayout.Label("Round trip: " + RttText() + "  ·  Steam ping " + SteamPing() + " ms");
-            if (IsHost && Current != State.Off && Current != State.Failed && cfgBindLan.Value) GUILayout.Label("Guest connects to: " + LanAddresses() + " (port " + cfgPort.Value + ")");
+            if (IsHost && Current != State.Off && Current != State.Failed && hostLan) GUILayout.Label("Guest connects to: " + LanAddresses() + " (port " + cfgPort.Value + ")");
             if (cfgFakeRtt.Value > 0 || cfgFakeLoss.Value > 0f) GUILayout.Label("Simulated network: " + NetSimText);
             GUILayout.Label("Messages in " + msgsIn + "  ·  out " + msgsOut + "  ·  dropped " + dropped);
             if (!string.IsNullOrEmpty(LastError)) GUILayout.Label("Last: " + LastError);
@@ -647,7 +649,7 @@ namespace RavenM.DevSession
             sb.AppendLine("state " + Current + " role " + (IsHost ? "host" : "guest") + " session " + sessionId.ToString("X8") + " peer " + myPeerId);
             sb.AppendLine("protocol " + Handshake.Protocol + " ravenm " + me.RavenMBuild + " reloaded " + (me.ReloadedVersion == "" ? "(none)" : me.ReloadedVersion) + " game " + me.GameBuild);
             sb.AppendLine("guests " + peers.FindAll(x => x.Welcomed).Count + " rtt_ms " + Rtt() + " steam_ping_ms " + SteamPing() + " in " + msgsIn + " out " + msgsOut + " dropped " + dropped);
-            sb.AppendLine("bind_lan " + cfgBindLan.Value + " allow_without_auth " + cfgAllowWithoutAuth.Value + " transport direct-ip port " + cfgPort.Value + "/" + (cfgPort.Value + 1)
+            sb.AppendLine("bind_lan " + BindLan + " allow_without_auth " + cfgAllowWithoutAuth.Value + " transport direct-ip port " + cfgPort.Value + "/" + (cfgPort.Value + 1)
                 + (IsHost ? "" : " host_address " + cfgAddress.Value) + " lan_ipv4 " + LanAddresses() + " net_sim " + NetSimText);
             ulong selfSteam = 0; try { selfSteam = SteamUser.GetSteamID().m_SteamID; } catch { }
             ulong peerSteam = IsHost ? GuestSteamId : hostSteamId;
