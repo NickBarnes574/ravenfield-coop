@@ -6,7 +6,7 @@ namespace RavenM.Coop
 {
     public static class CoopApi
     {
-        public const int ApiVersion = 4;   // v4: HideRavenMUi. v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
+        public const int ApiVersion = 5;   // v5: AvatarSize/AvatarRgba. v4: HideRavenMUi. v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
         // v2   // v2 (COOP-01b): Available no longer needs the dev panel; Host binds LAN and opens the match lobby; LanAddresses
 
         // COOP-01b: co-op can be started from Reloaded's screens. [DevSession] Enabled now only shows the diagnostics
@@ -64,6 +64,38 @@ namespace RavenM.Coop
         // Nick 11 Dec: Reloaded draws the co-op UI, so RavenM's own lobby panel, Multiplayer button, chat window, ping
         // label and startup hint stay hidden (ping markers, name tags and the F10 diagnostics panel remain).
         public static bool HideRavenMUi { get; set; }
+
+        // v5 (Nick 11 Dec): Steam avatars for the lobby roster. RGBA bytes, top row first, AvatarSize x AvatarSize;
+        // null while Steam is still fetching it (ask again later). peer = the other player, else this account.
+        public static int AvatarSize(bool peer) { uint w, h; int img = AvatarHandle(peer); return img > 0 && Steamworks.SteamUtils.GetImageSize(img, out w, out h) ? (int)w : 0; }
+        public static byte[] AvatarRgba(bool peer)
+        {
+            try
+            {
+                int img = AvatarHandle(peer); uint w, h;
+                if (img <= 0 || !Steamworks.SteamUtils.GetImageSize(img, out w, out h) || w == 0 || w != h) return null;
+                var raw = new byte[w * h * 4];
+                if (!Steamworks.SteamUtils.GetImageRGBA(img, raw, raw.Length)) return null;
+                return raw;
+            }
+            catch { return null; }
+        }
+        static int AvatarHandle(bool peer)
+        {
+            try
+            {
+                ulong id = 0;
+                var ds = DevSession.DevSession.instance;
+                if (!peer) id = Steamworks.SteamUser.GetSteamID().m_SteamID;
+                else if (ds != null && CoopSession.Model.Phase != CoopPhase.Off) id = ds.IsHost ? ds.GuestSteamId : ds.HostSteamId;
+                if (id == 0) return 0;
+                var sid = new Steamworks.CSteamID(id);
+                int h = Steamworks.SteamFriends.GetMediumFriendAvatar(sid);   // 64 px; -1 = loading, 0 = none yet
+                if (h == 0) Steamworks.SteamFriends.RequestUserInformation(sid, false);   // not a friend: ask Steam for it
+                return h;
+            }
+            catch { return 0; }
+        }
 
         // COOP-02a readiness (guest says ready; host launches only with a ready guest). Cleared when a match loads.
         public static bool LocalReady { get { return CoopSession.LocalReady; } }
