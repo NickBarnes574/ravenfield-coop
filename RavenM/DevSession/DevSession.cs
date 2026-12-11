@@ -293,6 +293,7 @@ namespace RavenM.DevSession
             {
                 EnsureCallback(); ApplyNetSim();
                 cfgAddress.Value = address;
+                Content.ContentGate.Reason = "";   // a new attempt: an old content refusal no longer applies
                 IsHost = false; msgsIn = msgsOut = dropped = 0; LastError = ""; rttMs = -1;
                 toHost = SteamNetworkingSockets.ConnectByIPAddress(ref addr, 0, null);
                 if (toHost == HSteamNetConnection.Invalid) { SetState(State.Failed, "Connect refused locally"); return; }

@@ -23,7 +23,17 @@ namespace RavenM.Coop
         public static string Phase { get { return CoopSession.Model.Phase.ToString(); } }
         public static string Role { get { return CoopSession.Model.Role.ToString(); } }   // None, Host, Guest
         public static int Peers { get { return CoopSession.Model.Peers; } }
-        public static string LastError { get { return CoopSession.Model.LastError ?? ""; } }
+        // COOP-02b fix (11 Dec): a content refusal ends the session by leaving the lobby (a clean Off), which dropped
+        // the reason; fall back to the content check's reason so Reloaded can show the mod list.
+        public static string LastError
+        {
+            get
+            {
+                var e = CoopSession.Model.LastError ?? "";
+                if (e.Length == 0 && CoopSession.Model.Phase == CoopPhase.Off && !string.IsNullOrEmpty(Content.ContentGate.Reason)) e = Content.ContentGate.Reason;
+                return e;
+            }
+        }
         public static string Describe() { return CoopSession.Model.Describe(); }
 
         public static string PeerName
