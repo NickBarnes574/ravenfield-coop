@@ -9,3 +9,5 @@ mcs -nologo -out:build/tests/HitCheckTests.exe RavenM/Combat/HitCheckModel.cs te
 mono build/tests/HitCheckTests.exe
 mcs -nologo -out:build/tests/ContentCheckTests.exe RavenM/Content/ContentCheckModel.cs tests/ContentCheckTests.cs
 mono build/tests/ContentCheckTests.exe
+mcs -nologo -out:build/tests/CoopSessionTests.exe RavenM/Coop/CoopSessionModel.cs tests/CoopSessionTests.cs
+mono build/tests/CoopSessionTests.exe

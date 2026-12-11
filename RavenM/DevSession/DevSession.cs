@@ -217,6 +217,19 @@ namespace RavenM.DevSession
         // and LogOutput.log) on every state change, lobby event and every 10 s while connected.
         string lastRole = "idle"; float lastSnapshot;
         string botStatus;
+        // COOP-00 (11 Dec): the desktop's game was killed by the system for low memory while idle in the menu, and
+        // mono_mb (~200) couldn't explain it. Whole-process resident memory, from /proc on Linux.
+        static string RssMb()
+        {
+            try
+            {
+                foreach (var line in System.IO.File.ReadAllLines("/proc/self/status"))
+                    if (line.StartsWith("VmRSS:")) { long kb; var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries); if (parts.Length > 1 && long.TryParse(parts[1], out kb)) return (kb / 1024).ToString(); }
+            }
+            catch { }
+            try { return (System.Diagnostics.Process.GetCurrentProcess().WorkingSet64 / 1048576).ToString(); } catch { return "?"; }
+        }
+
         public void Snapshot(string reason)
         {
             try
@@ -614,7 +627,7 @@ namespace RavenM.DevSession
             var line = "perf fps_avg " + (avg > 0 ? Math.Round(1f / avg, 1) : 0) + " frame_worst_ms " + Math.Round(perfWorst * 1000f)
                 + " frames " + perfFrames
                 + (net != null ? " pkts_in_s " + net._pps + " pkts_out_s " + net._ppsOut + " bytes_out_s " + net._bytesOut + " actors " + net.ClientActors.Count : "")
-                + " mono_mb " + Math.Round(GC.GetTotalMemory(false) / 1048576.0);
+                + " mono_mb " + Math.Round(GC.GetTotalMemory(false) / 1048576.0) + " rss_mb " + RssMb();
             perfFrames = 0; perfTime = 0f; perfWorst = 0f;
             return line;
         }
