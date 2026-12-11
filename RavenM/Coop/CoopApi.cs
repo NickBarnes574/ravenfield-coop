@@ -6,7 +6,7 @@ namespace RavenM.Coop
 {
     public static class CoopApi
     {
-        public const int ApiVersion = 6;   // v6 (COOP-02b): Content*. v5: AvatarSize/AvatarRgba. v4: HideRavenMUi. v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
+        public const int ApiVersion = 7;   // v7 (COOP-03): SetMatchInfo, MatchInfo, HostEditing. v6 (COOP-02b): Content*. v5: AvatarSize/AvatarRgba. v4: HideRavenMUi. v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
         // v2   // v2 (COOP-01b): Available no longer needs the dev panel; Host binds LAN and opens the match lobby; LanAddresses
 
         // COOP-01b: co-op can be started from Reloaded's screens. [DevSession] Enabled now only shows the diagnostics
@@ -136,6 +136,19 @@ namespace RavenM.Coop
         public static bool PeerReady { get { return CoopSession.PeerReady; } }
         public static bool SetReady(bool ready) { return CoopSession.SetReady(ready); }
         public static string LocalName { get { try { return Steamworks.SteamFriends.GetPersonaName() ?? ""; } catch { return ""; } } }
+
+        // COOP-03: the host's next match as Reloaded describes it (opaque text, Reloaded owns the format) and whether the
+        // host is on its settings tabs. Lobby data, so a guest joining later gets it too. Host only; unchanged = not resent.
+        public const string MatchKey = "coop_match", EditingKey = "coop_editing";
+        public static bool SetMatchInfo(string info, bool editing)
+        {
+            if (!DevSession.DevLobby.Active || !DevSession.DevLobby.Store.IsHost) return false;
+            Steamworks.SteamMatchmaking.SetLobbyData(DevSession.DevLobby.LobbyId, MatchKey, info ?? "");
+            Steamworks.SteamMatchmaking.SetLobbyData(DevSession.DevLobby.LobbyId, EditingKey, editing ? "1" : "0");
+            return true;
+        }
+        public static string MatchInfo { get { return DevSession.DevLobby.Active ? DevSession.DevLobby.Store.Get(MatchKey) : ""; } }
+        public static bool HostEditing { get { return DevSession.DevLobby.Active && DevSession.DevLobby.Store.Get(EditingKey) == "1"; } }
 
         public static bool Leave()
         {
