@@ -53,7 +53,10 @@ namespace RavenM.Coop
         // radioman ("Red-2, Blue-2. Misfit-3 spotted enemy activity in our AO."). The words live in Reloaded's radio
         // script: RavenM sends the marker "#relay|<routine>|<to>" spoken by <from>.
         public const string RelayTag = "#relay|";
-        public const float RelayDelay = 1.5f, RelayWaitMax = 10f, RelayHold = 4.5f, RelayCooldown = 20f;
+        public const string AckTag = "#ack|";
+        // Hold = relay on screen; AckGap then the listener's radioman acknowledges (AckHold). AnyCooldown = at most one
+        // relay exchange every 8 s of any kind, on top of 20 s per kind.
+        public const float RelayDelay = 1.5f, RelayWaitMax = 10f, RelayHold = 4f, AckGap = 0.4f, AckHold = 2.2f, RelayCooldown = 20f, AnyCooldown = 8f;
         static readonly HashSet<string> relays = new HashSet<string>
         {
             "IncomingPatrol", "IncomingHelicopter", "PatrolInvestigating", "SpottedDefenders", "AreaClear", "TakingFire",
@@ -73,6 +76,10 @@ namespace RavenM.Coop
 
         // last < 0 = never relayed.
         public static bool RelayDue(float now, float last) { return last < 0f || now - last >= RelayCooldown; }
+        public static bool RelayDue(float now, float last, float lastAny) { return RelayDue(now, last) && (lastAny < 0f || now - lastAny >= AnyCooldown); }
+
+        // The listener's radioman answers the relayer: "#ack|<relayer>".
+        public static string AckText(string relayer) { return AckTag + (relayer ?? ""); }
 
         public static bool ShowOnHost(RadioAudience a) { return a != RadioAudience.Guest; }
         public static bool SendToGuest(RadioAudience a) { return a != RadioAudience.Host; }

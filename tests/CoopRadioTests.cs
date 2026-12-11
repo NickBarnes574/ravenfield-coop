@@ -53,6 +53,10 @@ static class CoopRadioTests
         T(CoopRadioModel.RelayDue(5f, -1f), "first relay is due");
         T(!CoopRadioModel.RelayDue(15f, 0f), "same relay within 20 s is skipped");
         T(CoopRadioModel.RelayDue(20f, 0f), "after 20 s it relays again");
+        T(!CoopRadioModel.RelayDue(30f, -1f, 25f), "another kind within 8 s of any relay is skipped");
+        T(CoopRadioModel.RelayDue(33f, -1f, 25f), "8 s after any relay a new kind relays");
+        T(!CoopRadioModel.RelayDue(33f, 20f, 25f), "per-kind cooldown still applies");
+        T(CoopRadioModel.AckText("BLUE-2") == "#ack|BLUE-2", "ack marker");
 
         Console.WriteLine("CoopRadio: " + (checks - fails) + "/" + checks + " passed");
         return fails == 0 ? 0 : 1;
