@@ -6,7 +6,8 @@ namespace RavenM.Coop
 {
     public static class CoopApi
     {
-        public const int ApiVersion = 2;   // v2 (COOP-01b): Available no longer needs the dev panel; Host binds LAN and opens the match lobby; LanAddresses
+        public const int ApiVersion = 3;   // v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
+        // v2   // v2 (COOP-01b): Available no longer needs the dev panel; Host binds LAN and opens the match lobby; LanAddresses
 
         // COOP-01b: co-op can be started from Reloaded's screens. [DevSession] Enabled now only shows the diagnostics
         // panel (F10); ordinary startup stays network-inactive until the player presses Host or Join.
@@ -60,12 +61,21 @@ namespace RavenM.Coop
             if (ds == null || CoopSession.Model.Phase != CoopPhase.Off || string.IsNullOrEmpty(address)) return false;
             ds.Connect(address.Trim()); return true;
         }
+        // COOP-02a readiness (guest says ready; host launches only with a ready guest). Cleared when a match loads.
+        public static bool LocalReady { get { return CoopSession.LocalReady; } }
+        public static bool PeerReady { get { return CoopSession.PeerReady; } }
+        public static bool SetReady(bool ready) { return CoopSession.SetReady(ready); }
+        public static string LocalName { get { try { return Steamworks.SteamFriends.GetPersonaName() ?? ""; } catch { return ""; } } }
+
         public static bool Leave()
         {
             var ds = DevSession.DevSession.instance;
             if (ds == null || CoopSession.Model.Phase == CoopPhase.Off) return false;
             CoopSession.Leaving = true;
+            bool inLevel = false; try { inLevel = GameManager.IsIngame(out _); } catch { }
             ds.Disconnect(ds.IsHost ? "Host closed the session" : "Left the session");
+            // Decision 5 (Nick 11 Dec): a host closing mid-match ends the match for everyone, the host included.
+            if (inLevel && ds.IsHost) GameManager.ReturnToMenu();
             return true;
         }
     }

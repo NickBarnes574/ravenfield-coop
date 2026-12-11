@@ -56,7 +56,27 @@ namespace RavenM.Coop
             if (f.Transport == CoopTransport.Off || f.Transport == CoopTransport.Failed) Leaving = false;
             if (f.Scene == CoopScene.Menu && ReturningToMenu && GameManager.IsInMainMenu()) { ReturningToMenu = false; f.ReturningToMenu = false; }
             var before = Model.Phase;
-            if (Model.Step(f)) Plugin.logger.LogInfo("[Coop] " + before + " -> " + Model.Describe());
+            if (Model.Step(f))
+            {
+                Plugin.logger.LogInfo("[Coop] " + before + " -> " + Model.Describe());
+                // COOP-02a: readiness is for one launch. A match starting (or the session ending) clears it, so after
+                // the match the guest readies again for the next one.
+                if (Model.Phase == CoopPhase.Loading || Model.Phase == CoopPhase.Off) SetReady(false);
+            }
+        }
+
+        // ---------- COOP-02a readiness: guest member data "coop_ready" = "1", synced through the lobby shim ----------
+        public const string ReadyKey = "coop_ready";
+        public static bool LocalReady { get { return DevLobby.Active && DevLobby.Store.GetMember(DevLobby.Store.SelfId, ReadyKey) == "1"; } }
+        public static bool PeerReady { get { return DevLobby.Active && DevLobby.Store.OtherPresent && DevLobby.Store.GetMember(DevLobby.Store.OtherId, ReadyKey) == "1"; } }
+        public static bool SetReady(bool ready)
+        {
+            if (!DevLobby.Active) return false;
+            if (LocalReady == ready) return true;
+            try { Steamworks.SteamMatchmaking.SetLobbyMemberData(DevLobby.LobbyId, ReadyKey, ready ? "1" : "0"); }
+            catch (System.Exception e) { Plugin.logger.LogWarning("[Coop] ready not sent: " + e.Message); return false; }
+            Plugin.logger.LogInfo("[Coop] " + (DevLobby.Store.IsHost ? "host" : "guest") + (ready ? " ready" : " not ready"));
+            return true;
         }
     }
 

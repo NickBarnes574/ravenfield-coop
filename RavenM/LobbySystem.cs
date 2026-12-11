@@ -1182,6 +1182,10 @@ namespace RavenM
             var mapEntryData = instantActionConfigMenu.Field("selectedMap").GetValue<MapEntryData>();
             var playerTeamDD = instantActionConfigMenu.Field("playerTeamDD").GetValue<TMP_Dropdown>();
             var nightToggle = instantActionConfigMenu.Field("nightToggle").GetValue<Toggle>();
+            // COOP-01b (11 Dec): one NullReferenceException right after a host opened the lobby from Reloaded's screens,
+            // before the stock IA page had picked a map. Wait for the menu to be complete.
+            if (mapEntryData == null || playerTeamDD == null || nightToggle == null)
+                return;
             if (isChatOnlyLobby)
             {
                 SetLobbyMemberDataDedup("team", HASH_LOBBYDATAM_TEAM_GUEST);
