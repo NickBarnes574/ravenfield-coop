@@ -1,0 +1,48 @@
+// Pure tests for RavenM/Coop/CoopRadioModel.cs (COOP-04c radio). Run: ./tests/run.sh
+using System;
+using RavenM.Coop;
+
+static class CoopRadioTests
+{
+    static int fails, checks;
+    static void T(bool ok, string what) { checks++; if (!ok) { fails++; Console.WriteLine("FAIL: " + what); } }
+
+    static int Main()
+    {
+        // Routes by the game's routine name.
+        T(CoopRadioModel.RouteOf("IncomingPatrol") == RadioRoute.Nearest, "incoming patrol: nearest player");
+        T(CoopRadioModel.RouteOf("IncomingHelicopter") == RadioRoute.Nearest, "incoming vehicle: nearest player");
+        T(CoopRadioModel.RouteOf("PatrolInvestigating") == RadioRoute.Nearest, "patrol investigating: nearest player");
+        T(CoopRadioModel.RouteOf("SpottedDefenders") == RadioRoute.Nearest, "spotted defenders: nearest player");
+        T(CoopRadioModel.RouteOf("AreaClear") == RadioRoute.Nearest, "area clear: nearest player");
+        T(CoopRadioModel.RouteOf("C4Planted") == RadioRoute.Host, "C4 planted: host's order");
+        T(CoopRadioModel.RouteOf("TakingFire") == RadioRoute.Host, "taking fire outside the squad pass: host");
+        T(CoopRadioModel.RouteOf("StartPlaying") == RadioRoute.All, "mission start: both");
+        T(CoopRadioModel.RouteOf("ClearCompleted") == RadioRoute.All, "objective done: both");
+        T(CoopRadioModel.RouteOf("StartExfil") == RadioRoute.All, "exfil: both");
+        T(CoopRadioModel.RouteOf("TeamWipe") == RadioRoute.All, "team wipe: both");
+        T(CoopRadioModel.RouteOf("PlayerDied") == RadioRoute.All, "man down: both");
+        T(CoopRadioModel.RouteOf(null) == RadioRoute.All, "unknown: both");
+        T(CoopRadioModel.RouteOf("SomethingNew") == RadioRoute.All, "new routine: both");
+
+        // Nearest side.
+        T(CoopRadioModel.Nearest(100f, 400f) == RadioAudience.Host, "host nearer");
+        T(CoopRadioModel.Nearest(400f, 100f) == RadioAudience.Guest, "guest nearer");
+        T(CoopRadioModel.Nearest(100f, 100f) == RadioAudience.Host, "tie goes to the host");
+        T(CoopRadioModel.Nearest(-1f, 100f) == RadioAudience.Guest, "host side all dead: guest");
+        T(CoopRadioModel.Nearest(100f, -1f) == RadioAudience.Host, "no guest side: host");
+        T(CoopRadioModel.Nearest(-1f, -1f) == RadioAudience.All, "nobody alive: both");
+        T(CoopRadioModel.Nearest(0f, 5f) == RadioAudience.Host, "zero distance counts");
+
+        // Decide + delivery.
+        T(CoopRadioModel.Decide(RadioRoute.All, 1f, 0f) == RadioAudience.All, "all ignores distance");
+        T(CoopRadioModel.Decide(RadioRoute.Host, 9f, 0f) == RadioAudience.Host, "host route ignores distance");
+        T(CoopRadioModel.Decide(RadioRoute.Nearest, 9f, 1f) == RadioAudience.Guest, "nearest uses distance");
+        T(CoopRadioModel.ShowOnHost(RadioAudience.All) && CoopRadioModel.SendToGuest(RadioAudience.All), "all: both show");
+        T(CoopRadioModel.ShowOnHost(RadioAudience.Host) && !CoopRadioModel.SendToGuest(RadioAudience.Host), "host: host only");
+        T(!CoopRadioModel.ShowOnHost(RadioAudience.Guest) && CoopRadioModel.SendToGuest(RadioAudience.Guest), "guest: guest only");
+
+        Console.WriteLine("CoopRadio: " + (checks - fails) + "/" + checks + " passed");
+        return fails == 0 ? 0 : 1;
+    }
+}

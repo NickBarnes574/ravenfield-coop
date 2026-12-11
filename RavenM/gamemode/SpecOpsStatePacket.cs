@@ -300,10 +300,14 @@ namespace RavenM
     [HarmonyPatch]
     public class PlayDialogBasicPatch
     {
-        static bool Prefix()
+        // COOP-04c: in co-op Spec Ops the host routes each routine to the player it concerns (Coop/CoopRadio.cs).
+        [HarmonyPriority(Priority.First)]
+        static bool Prefix(SpecOpsDialog __instance, Delegate dialogCoroutine)
         {
-            if (!LobbySystem.instance.InLobby || IngameNetManager.instance.IsHost)
+            if (!LobbySystem.instance.InLobby)
                 return true;
+            if (IngameNetManager.instance.IsHost)
+                return Coop.CoopRadio.HostPlay(__instance, dialogCoroutine, null, false);
 
             return false;
         }
@@ -316,10 +320,13 @@ namespace RavenM
     [HarmonyPatch]
     public class PlayDialogSpawnPatch
     {
-        static bool Prefix()
+        [HarmonyPriority(Priority.First)]
+        static bool Prefix(SpecOpsDialog __instance, Delegate dialogCoroutine, object __1)
         {
-            if (!LobbySystem.instance.InLobby || IngameNetManager.instance.IsHost)
+            if (!LobbySystem.instance.InLobby)
                 return true;
+            if (IngameNetManager.instance.IsHost)
+                return Coop.CoopRadio.HostPlay(__instance, dialogCoroutine, __1, true);
 
             return false;
         }
@@ -333,10 +340,13 @@ namespace RavenM
     [HarmonyPatch]
     public class PlayDialogPatrolPatch
     {
-        static bool Prefix()
+        [HarmonyPriority(Priority.First)]
+        static bool Prefix(SpecOpsDialog __instance, Delegate dialogCoroutine, object __1)
         {
-            if (!LobbySystem.instance.InLobby || IngameNetManager.instance.IsHost)
+            if (!LobbySystem.instance.InLobby)
                 return true;
+            if (IngameNetManager.instance.IsHost)
+                return Coop.CoopRadio.HostPlay(__instance, dialogCoroutine, __1, true);
 
             return false;
         }
@@ -350,10 +360,13 @@ namespace RavenM
     [HarmonyPatch]
     public class PlayDialogVehiclePatch
     {
-        static bool Prefix()
+        [HarmonyPriority(Priority.First)]
+        static bool Prefix(SpecOpsDialog __instance, Delegate dialogCoroutine, object __1)
         {
-            if (!LobbySystem.instance.InLobby || IngameNetManager.instance.IsHost)
+            if (!LobbySystem.instance.InLobby)
                 return true;
+            if (IngameNetManager.instance.IsHost)
+                return Coop.CoopRadio.HostPlay(__instance, dialogCoroutine, __1, true);
 
             return false;
         }
@@ -452,63 +465,53 @@ namespace RavenM
         static bool Prefix()
         {
             if (!LobbySystem.instance.InLobby || IngameNetManager.instance.IsHost)
+            {
+                Coop.CoopRadio.BeforeUpdate();
                 return true;
+            }
 
             return false;
+        }
+
+        // COOP-04c: the same squad checks for the guest's squad, with the guest as the audience.
+        static void Postfix(SpecOpsDialog __instance)
+        {
+            if (LobbySystem.instance.InLobby && IngameNetManager.instance.IsHost)
+                Coop.CoopRadio.AfterUpdate(__instance);
         }
     }
 
     [HarmonyPatch(typeof(IngameDialog), nameof(IngameDialog.PrintActorText))]
     public class PrintActorTextPatch
     {
-        static void Prefix(string actorPose, string text, string overrideName)
+        // Runs first (COOP-04c) so the guest gets the game's raw line and its own Reloaded writes it with the guest's
+        // callsign. A line for the guest only is not shown on the host (later prefixes see __runOriginal false).
+        [HarmonyPriority(Priority.First)]
+        static bool Prefix(string actorPose, string text, string overrideName)
         {
             if (!LobbySystem.instance.InLobby || !IngameNetManager.instance.IsHost)
-                return;
+                return true;
 
-            using MemoryStream memoryStream = new MemoryStream();
-            var dialogPacket = new SpecOpsDialogPacket
-            {
-                Hide = false,
-                ActorPose = actorPose,
-                Text = text,
-                OverrideName = overrideName,
-            };
-
-            using (var writer = new ProtocolWriter(memoryStream))
-            {
-                writer.Write(dialogPacket);
-            }
-
-            byte[] data = memoryStream.ToArray();
-            IngameNetManager.instance.SendPacketToServer(data, PacketType.SpecOpsDialog, Constants.k_nSteamNetworkingSend_Reliable);
+            var aud = Coop.CoopRadio.Active ? Coop.CoopRadio.Now : Coop.RadioAudience.All;
+            if (Coop.CoopRadioModel.SendToGuest(aud))
+                Coop.CoopRadio.SendDialog(false, actorPose, text, overrideName);
+            return Coop.CoopRadioModel.ShowOnHost(aud);
         }
     }
 
     [HarmonyPatch(typeof(IngameDialog), nameof(IngameDialog.Hide))]
     public class HideDialogPatch
     {
-        static void Prefix()
+        [HarmonyPriority(Priority.First)]
+        static bool Prefix()
         {
             if (!LobbySystem.instance.InLobby || !IngameNetManager.instance.IsHost)
-                return;
+                return true;
 
-            using MemoryStream memoryStream = new MemoryStream();
-            var dialogPacket = new SpecOpsDialogPacket
-            {
-                Hide = true,
-                ActorPose = string.Empty,
-                Text = string.Empty,
-                OverrideName = string.Empty,
-            };
-
-            using (var writer = new ProtocolWriter(memoryStream))
-            {
-                writer.Write(dialogPacket);
-            }
-
-            byte[] data = memoryStream.ToArray();
-            IngameNetManager.instance.SendPacketToServer(data, PacketType.SpecOpsDialog, Constants.k_nSteamNetworkingSend_Reliable);
+            var aud = Coop.CoopRadio.Active ? Coop.CoopRadio.Now : Coop.RadioAudience.All;
+            if (Coop.CoopRadioModel.SendToGuest(aud))
+                Coop.CoopRadio.SendDialog(true, "", "", "");
+            return Coop.CoopRadioModel.ShowOnHost(aud);
         }
     }
 

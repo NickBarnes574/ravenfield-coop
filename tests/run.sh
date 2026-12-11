@@ -15,3 +15,5 @@ mcs -nologo -out:build/tests/InsertGateTests.exe RavenM/Coop/InsertGateModel.cs 
 mono build/tests/InsertGateTests.exe
 mcs -nologo -out:build/tests/CoopSquadTests.exe RavenM/Coop/CoopSquadModel.cs tests/CoopSquadTests.cs
 mono build/tests/CoopSquadTests.exe
+mcs -nologo -out:build/tests/CoopRadioTests.exe RavenM/Coop/CoopRadioModel.cs tests/CoopRadioTests.cs
+mono build/tests/CoopRadioTests.exe

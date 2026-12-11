@@ -21,7 +21,8 @@ namespace RavenM.Coop
         // ---------- guest ----------
         static int orderSeq; static object sentRule;
 
-        static bool InCoopSpecOps
+        internal static Squad GuestSquad { get { return guestSquad; } }
+        internal static bool InCoopSpecOps
         {
             get
             {

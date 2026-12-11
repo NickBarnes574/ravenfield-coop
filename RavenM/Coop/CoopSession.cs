@@ -61,7 +61,7 @@ namespace RavenM.Coop
                 Plugin.logger.LogInfo("[Coop] " + before + " -> " + Model.Describe());
                 // COOP-02a: readiness is for one launch. A match starting (or the session ending) clears it, so after
                 // the match the guest readies again for the next one.
-                if (Model.Phase == CoopPhase.Loading || Model.Phase == CoopPhase.Off) { SetReady(false); SkipLoadWait = false; CoopInsert.Reset(); CoopSquads.Reset(); }
+                if (Model.Phase == CoopPhase.Loading || Model.Phase == CoopPhase.Off) { SetReady(false); SkipLoadWait = false; CoopInsert.Reset(); CoopSquads.Reset(); CoopRadio.Reset(); }
             }
             CoopInsert.Tick();
             CoopSquads.Tick();
