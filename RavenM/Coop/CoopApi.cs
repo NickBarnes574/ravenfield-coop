@@ -6,7 +6,7 @@ namespace RavenM.Coop
 {
     public static class CoopApi
     {
-        public const int ApiVersion = 9;   // v9: HumanActors, IsHuman (HideRavenMUi also stops RavenM name tags). v8 (COOP-04a): PeerLoad, LoadBarrier, StartWithoutPeer. v7 (COOP-03): SetMatchInfo, MatchInfo, HostEditing. v6 (COOP-02b): Content*. v5: AvatarSize/AvatarRgba. v4: HideRavenMUi. v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
+        public const int ApiVersion = 10;   // v10 (COOP-04b): CoordinatedInsert, InsertGate, InsertReady, PeerInsertReady, Inserted, InsertPending, SetInsertReady, InsertNow. v9: HumanActors, IsHuman (HideRavenMUi also stops RavenM name tags). v8 (COOP-04a): PeerLoad, LoadBarrier, StartWithoutPeer. v7 (COOP-03): SetMatchInfo, MatchInfo, HostEditing. v6 (COOP-02b): Content*. v5: AvatarSize/AvatarRgba. v4: HideRavenMUi. v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
         // v2   // v2 (COOP-01b): Available no longer needs the dev panel; Host binds LAN and opens the match lobby; LanAddresses
 
         // COOP-01b: co-op can be started from Reloaded's screens. [DevSession] Enabled now only shows the diagnostics
@@ -154,6 +154,18 @@ namespace RavenM.Coop
         public static string PeerLoad { get { return CoopSession.PeerLoad; } }
         public static bool LoadBarrier { get { return CoopSession.LoadBarrier; } }
         public static bool StartWithoutPeer() { return CoopSession.StartWithoutPeer(); }
+
+        // v10 (COOP-04b): coordinated Spec Ops insertion. Reloaded sets CoordinatedInsert; then in co-op Spec Ops the
+        // first deploy press is READY (pressing again takes it back) and nobody inserts until the host's one insert
+        // event: automatic once everyone present is ready, or InsertNow (the guest then follows when they ready).
+        public static bool CoordinatedInsert { get { return CoopInsert.Enabled; } set { CoopInsert.Enabled = value; } }
+        public static bool InsertGate { get { return CoopInsert.Gate; } }
+        public static bool InsertReady { get { return CoopInsert.LocalReady; } }
+        public static bool PeerInsertReady { get { return CoopInsert.PeerReady; } }
+        public static bool Inserted { get { return CoopInsert.Inserted; } }
+        public static bool InsertPending { get { return CoopInsert.Pending; } }
+        public static void SetInsertReady(bool ready) { if (CoopInsert.Gate && !CoopInsert.Inserted) { CoopInsert.SetLocalReady(ready); CoopInsert.Pending = ready; } }
+        public static bool InsertNow() { return CoopInsert.InsertNow(); }
 
         // v9: the other human players in this match (remote actors RavenM drives for them; never AI, never the local
         // player). Game Actor objects: position, facing, health (synced in actor packets), dead, seat.

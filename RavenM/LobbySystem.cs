@@ -102,6 +102,8 @@ namespace RavenM
                         return false;
                     }
                 }
+                // COOP-04b: in co-op Spec Ops the first deploy press is READY; the deploy waits for the host's insert.
+                if (!Coop.CoopInsert.OnDeployPress()) return false;
             }
             if (IngameNetManager.instance.IsHost || LobbySystem.instance.IsLobbyOwner)
             {

@@ -11,3 +11,5 @@ mcs -nologo -out:build/tests/ContentCheckTests.exe RavenM/Content/ContentCheckMo
 mono build/tests/ContentCheckTests.exe
 mcs -nologo -out:build/tests/CoopSessionTests.exe RavenM/Coop/CoopSessionModel.cs tests/CoopSessionTests.cs
 mono build/tests/CoopSessionTests.exe
+mcs -nologo -out:build/tests/InsertGateTests.exe RavenM/Coop/InsertGateModel.cs tests/InsertGateTests.cs
+mono build/tests/InsertGateTests.exe
