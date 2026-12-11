@@ -809,8 +809,11 @@ namespace RavenM
             return Plugin.BuildGUID == SteamMatchmaking.GetLobbyData(id, HASH_LOBBYDATA_BUILDID);
         }
 
+        int lastAppliedNight = -1; InstantActionConfigMenu lastNightMenu;   // guest: night value last pushed into the stock menu's preview (-1 = none yet)
+
         private void OnLobbyEnter(LobbyEnter_t pCallback)
         {
+            lastAppliedNight = -1;
             Plugin.logger.LogInfo("Joined lobby!");
             CurrentBannedMembers.Clear();
             LobbySetCache.Clear();
@@ -1338,7 +1341,14 @@ namespace RavenM
                     currentGameMode = modeType;
                 }
                 var isNightEnable = ParseLobbyBool(SteamMatchmaking.GetLobbyData(ActualLobbyID, "nightMode"));
-                InstantActionConfigMenu.instance.ToggleNight(isNightEnable);
+                // COOP-02 idle test (11 Dec): ToggleNight = PreviewTerrain.Apply + GamePreview.UpdatePreview, and the guest
+                // called it every frame: the desktop's memory grew ~2.6 GB a minute in the lobby. Only on a change.
+                if (!ReferenceEquals(lastNightMenu, InstantActionConfigMenu.instance)) { lastNightMenu = InstantActionConfigMenu.instance; lastAppliedNight = -1; }   // new menu scene
+                if (lastAppliedNight != (isNightEnable ? 1 : 0))
+                {
+                    InstantActionConfigMenu.instance.ToggleNight(isNightEnable);
+                    lastAppliedNight = isNightEnable ? 1 : 0;
+                }
                 nightToggle.isOn = isNightEnable;
                 instantActionConfigMenu.Field("configFlagsToggle").GetValue<Toggle>().isOn = false;
                 instantActionConfigMenu.Field("botAmountEagleIF").GetValue<TMP_InputField>().text = SteamMatchmaking.GetLobbyData(ActualLobbyID, "botAmountEagle");
