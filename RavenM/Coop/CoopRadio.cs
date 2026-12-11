@@ -30,6 +30,9 @@ namespace RavenM.Coop
         static RadioAudience? forced;            // set during the game's squad checks
         static RadioAudience hostSlot = RadioAudience.All;
         static Coroutine guestDialog;
+        static AudienceRoutine hostRun, guestRun;   // what each slot is playing (Done once finished)
+        static readonly System.Collections.Generic.Dictionary<string, float> lastRelay = new System.Collections.Generic.Dictionary<string, float>();
+        public static bool RelaysEnabled;
         static bool guestPass, guestFired;
         static SpecOpsDialog seen;
 
@@ -46,7 +49,7 @@ namespace RavenM.Coop
             if (!Active || d == null || routine == null) return true;
             try
             {
-                if (!ReferenceEquals(seen, d)) { seen = d; guestDialog = null; guestFired = false; hostSlot = RadioAudience.All; }
+                if (!ReferenceEquals(seen, d)) { seen = d; guestDialog = null; guestFired = false; hostSlot = RadioAudience.All; hostRun = guestRun = null; lastRelay.Clear(); }
                 if ((bool)muteF.GetValue(d)) return false;
                 if (targeted && GameManager.instance != null && !GameManager.instance.gameModeUIEnabled) return false;
                 var mode = specOpsF.GetValue(d) as MonoBehaviour;
@@ -66,21 +69,8 @@ namespace RavenM.Coop
 
                 var inner = (IEnumerator)(target == null ? routine.DynamicInvoke() : routine.DynamicInvoke(target));
                 var wrapped = new AudienceRoutine(inner, aud);
-                if (aud == RadioAudience.Guest)
-                {
-                    if (guestDialog != null) mode.StopCoroutine(guestDialog);
-                    guestDialog = mode.StartCoroutine(wrapped);
-                }
-                else
-                {
-                    var cur = currentF.GetValue(d) as Coroutine;
-                    if (cur != null) mode.StopCoroutine(cur);
-                    // An interrupted everyone-line would stay on the guest's screen: clear it there.
-                    if (cur != null && hostSlot == RadioAudience.All && aud == RadioAudience.Host) SendDialog(true, "", "", "");
-                    if (aud == RadioAudience.All && guestDialog != null) { mode.StopCoroutine(guestDialog); guestDialog = null; }
-                    hostSlot = aud;
-                    currentF.SetValue(d, mode.StartCoroutine(wrapped));
-                }
+                if (RelaysEnabled && CoopRadioModel.Relays(name, aud)) wrapped.RelayOf = name;
+                StartIn(d, mode, wrapped, aud);
                 Plugin.logger.LogInfo("[CoopRadio] " + name + " -> " + aud
                     + (hs >= 0f || gs >= 0f ? " (host " + Dist(hs) + ", guest " + Dist(gs) + ")" : "") + (forced.HasValue ? " (squad check)" : ""));
                 return false;
@@ -90,6 +80,92 @@ namespace RavenM.Coop
                 Plugin.logger.LogWarning("[CoopRadio] routing failed, game's own dialog: " + e.Message);
                 return true;
             }
+        }
+
+        static void StartIn(SpecOpsDialog d, MonoBehaviour mode, AudienceRoutine wrapped, RadioAudience aud)
+        {
+            if (aud == RadioAudience.Guest)
+            {
+                if (guestDialog != null) mode.StopCoroutine(guestDialog);
+                guestRun = wrapped;
+                guestDialog = mode.StartCoroutine(wrapped);
+            }
+            else
+            {
+                var cur = currentF.GetValue(d) as Coroutine;
+                if (cur != null) mode.StopCoroutine(cur);
+                // An interrupted everyone-line would stay on the guest's screen: clear it there.
+                if (cur != null && hostSlot == RadioAudience.All && aud == RadioAudience.Host) SendDialog(true, "", "", "");
+                if (aud == RadioAudience.All && guestDialog != null) { mode.StopCoroutine(guestDialog); guestDialog = null; guestRun = null; }
+                hostSlot = aud;
+                hostRun = wrapped;
+                currentF.SetValue(d, mode.StartCoroutine(wrapped));
+            }
+        }
+
+        // ---------- squad radioman relays ----------
+        // Called when a routine heard by one player finishes: the other player's squad gets it relayed.
+        static void QueueRelay(string routine, RadioAudience heardBy)
+        {
+            try
+            {
+                var d = seen; var mode = d != null ? specOpsF.GetValue(d) as MonoBehaviour : null;
+                if (mode == null || !Active || !DevLobby.Store.OtherPresent) return;
+                float last; if (!lastRelay.TryGetValue(routine, out last)) last = -1f;
+                if (!CoopRadioModel.RelayDue(Time.time, last)) return;
+                lastRelay[routine] = Time.time;
+                mode.StartCoroutine(RelayRoutine(d, mode, routine, heardBy, CoopRadioModel.Other(heardBy)));
+            }
+            catch (Exception e) { Plugin.logger.LogWarning("[CoopRadio] relay not queued: " + e.Message); }
+        }
+
+        static IEnumerator RelayRoutine(SpecOpsDialog d, MonoBehaviour mode, string routine, RadioAudience from, RadioAudience to)
+        {
+            yield return new WaitForSeconds(CoopRadioModel.RelayDelay);
+            float waited = 0f;
+            while (SlotBusy(to))
+            {
+                if (waited >= CoopRadioModel.RelayWaitMax) { Plugin.logger.LogInfo("[CoopRadio] relay " + routine + " dropped (" + to + " busy)"); yield break; }
+                waited += 0.25f;
+                yield return new WaitForSeconds(0.25f);
+            }
+            if (!Active || !ReferenceEquals(seen, d)) yield break;
+            Actor speaker = Radioman(from), listener = Radioman(to);
+            if (speaker == null || listener == null) yield break;
+            string pose = speaker.team == 1 ? "p gruntred" : "p grunt";
+            string text = CoopRadioModel.RelayText(routine, listener.name);
+            Plugin.logger.LogInfo("[CoopRadio] relay " + routine + ": " + speaker.name + " -> " + listener.name + " (" + to + ")");
+            StartIn(d, mode, new AudienceRoutine(RelayLine(pose, text, speaker.name), to), to);
+        }
+
+        static IEnumerator RelayLine(string pose, string text, string speaker)
+        {
+            IngameDialog.PrintActorText(pose, text, speaker);
+            yield return new WaitForSeconds(CoopRadioModel.RelayHold);
+            IngameDialog.Hide();
+        }
+
+        static bool SlotBusy(RadioAudience a)
+        {
+            var r = a == RadioAudience.Guest ? guestRun : hostRun;
+            return r != null && !r.Done;
+        }
+
+        // The side's radioman: its first living squad AI, else the player.
+        static Actor Radioman(RadioAudience side)
+        {
+            if (side == RadioAudience.Guest)
+            {
+                foreach (var a in CoopSquads.GuestSquadMembers) if (a != null && !a.dead) return a;
+                var h = CoopApi.HumanActors;
+                return h.Length > 0 ? h[0] : null;
+            }
+            var mode = GameModeBase.activeGameMode as SpecOpsMode;
+            var me = ActorManager.instance != null ? ActorManager.instance.player : null;
+            if (mode != null && mode.attackerSquad != null)
+                foreach (var c in mode.attackerSquad.members)
+                    if (c != null && c.actor != null && c.actor != me && !c.actor.dead && c.actor.aiControlled) return c.actor;
+            return me;
         }
 
         static string Dist(float sqr) { return sqr < 0f ? "-" : Mathf.RoundToInt(Mathf.Sqrt(sqr)) + " m"; }
@@ -179,13 +255,14 @@ namespace RavenM.Coop
             }
         }
 
-        public static void Reset() { seen = null; guestDialog = null; guestFired = false; forced = null; Current = null; hostSlot = RadioAudience.All; }
+        public static void Reset() { hostRun = guestRun = null; lastRelay.Clear(); seen = null; guestDialog = null; guestFired = false; forced = null; Current = null; hostSlot = RadioAudience.All; }
 
         // Sets the audience around each step of a routine (the routines print synchronously inside MoveNext and
         // don't start other coroutines; a yielded IEnumerator is wrapped too).
         class AudienceRoutine : IEnumerator
         {
             readonly IEnumerator inner; readonly RadioAudience aud;
+            public string RelayOf; public bool Done;
             public AudienceRoutine(IEnumerator inner, RadioAudience aud) { this.inner = inner; this.aud = aud; }
             public object Current
             {
@@ -195,8 +272,13 @@ namespace RavenM.Coop
             {
                 var prev = CoopRadio.Current;
                 CoopRadio.Current = aud;
-                try { return inner.MoveNext(); }
-                finally { CoopRadio.Current = prev; }
+                bool more = false;
+                try { more = inner.MoveNext(); return more; }
+                finally
+                {
+                    CoopRadio.Current = prev;
+                    if (!more && !Done) { Done = true; if (RelayOf != null) QueueRelay(RelayOf, aud); }
+                }
             }
             public void Reset() { inner.Reset(); }
         }

@@ -42,6 +42,18 @@ static class CoopRadioTests
         T(CoopRadioModel.ShowOnHost(RadioAudience.Host) && !CoopRadioModel.SendToGuest(RadioAudience.Host), "host: host only");
         T(!CoopRadioModel.ShowOnHost(RadioAudience.Guest) && CoopRadioModel.SendToGuest(RadioAudience.Guest), "guest: guest only");
 
+        // Radioman relays.
+        T(CoopRadioModel.Relays("IncomingPatrol", RadioAudience.Guest), "patrol heard by guest: relayed to host");
+        T(CoopRadioModel.Relays("TakingFire", RadioAudience.Host), "taking fire heard by host: relayed to guest");
+        T(!CoopRadioModel.Relays("IncomingPatrol", RadioAudience.All), "a line both heard is never relayed");
+        T(!CoopRadioModel.Relays("C4Planted", RadioAudience.Host), "C4 is not relayed");
+        T(!CoopRadioModel.Relays(null, RadioAudience.Host), "relay lines themselves are not relayed");
+        T(CoopRadioModel.Other(RadioAudience.Host) == RadioAudience.Guest && CoopRadioModel.Other(RadioAudience.Guest) == RadioAudience.Host, "other side");
+        T(CoopRadioModel.RelayText("AreaClear", "RED-2") == "#relay|AreaClear|RED-2", "relay marker");
+        T(CoopRadioModel.RelayDue(5f, -1f), "first relay is due");
+        T(!CoopRadioModel.RelayDue(15f, 0f), "same relay within 20 s is skipped");
+        T(CoopRadioModel.RelayDue(20f, 0f), "after 20 s it relays again");
+
         Console.WriteLine("CoopRadio: " + (checks - fails) + "/" + checks + " passed");
         return fails == 0 ? 0 : 1;
     }

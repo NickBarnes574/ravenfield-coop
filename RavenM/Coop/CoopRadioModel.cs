@@ -48,6 +48,32 @@ namespace RavenM.Coop
             }
         }
 
+        // ---------- squad radioman relays (Nick 11 Dec) ----------
+        // When a line went to one player only, the other player's squad hears it relayed by the first player's
+        // radioman ("Red-2, Blue-2. Misfit-3 spotted enemy activity in our AO."). The words live in Reloaded's radio
+        // script: RavenM sends the marker "#relay|<routine>|<to>" spoken by <from>.
+        public const string RelayTag = "#relay|";
+        public const float RelayDelay = 1.5f, RelayWaitMax = 10f, RelayHold = 4.5f, RelayCooldown = 20f;
+        static readonly HashSet<string> relays = new HashSet<string>
+        {
+            "IncomingPatrol", "IncomingHelicopter", "PatrolInvestigating", "SpottedDefenders", "AreaClear", "TakingFire",
+        };
+
+        public static bool Relays(string routine, RadioAudience heardBy)
+        {
+            return heardBy != RadioAudience.All && !string.IsNullOrEmpty(routine) && relays.Contains(routine);
+        }
+
+        public static RadioAudience Other(RadioAudience a)
+        {
+            return a == RadioAudience.Host ? RadioAudience.Guest : a == RadioAudience.Guest ? RadioAudience.Host : RadioAudience.All;
+        }
+
+        public static string RelayText(string routine, string to) { return RelayTag + routine + "|" + (to ?? ""); }
+
+        // last < 0 = never relayed.
+        public static bool RelayDue(float now, float last) { return last < 0f || now - last >= RelayCooldown; }
+
         public static bool ShowOnHost(RadioAudience a) { return a != RadioAudience.Guest; }
         public static bool SendToGuest(RadioAudience a) { return a != RadioAudience.Host; }
     }

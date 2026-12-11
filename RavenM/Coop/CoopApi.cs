@@ -6,7 +6,7 @@ namespace RavenM.Coop
 {
     public static class CoopApi
     {
-        public const int ApiVersion = 11;   // v11 (COOP-04c): GuestSquad, SetCallsign, PeerCallsign. v10 (COOP-04b): CoordinatedInsert, InsertGate, InsertReady, PeerInsertReady, Inserted, InsertPending, SetInsertReady, InsertNow. v9: HumanActors, IsHuman (HideRavenMUi also stops RavenM name tags). v8 (COOP-04a): PeerLoad, LoadBarrier, StartWithoutPeer. v7 (COOP-03): SetMatchInfo, MatchInfo, HostEditing. v6 (COOP-02b): Content*. v5: AvatarSize/AvatarRgba. v4: HideRavenMUi. v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
+        public const int ApiVersion = 12;   // v12: RadioRelays. v11 (COOP-04c): GuestSquad, SetCallsign, PeerCallsign. v10 (COOP-04b): CoordinatedInsert, InsertGate, InsertReady, PeerInsertReady, Inserted, InsertPending, SetInsertReady, InsertNow. v9: HumanActors, IsHuman (HideRavenMUi also stops RavenM name tags). v8 (COOP-04a): PeerLoad, LoadBarrier, StartWithoutPeer. v7 (COOP-03): SetMatchInfo, MatchInfo, HostEditing. v6 (COOP-02b): Content*. v5: AvatarSize/AvatarRgba. v4: HideRavenMUi. v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
         // v2   // v2 (COOP-01b): Available no longer needs the dev panel; Host binds LAN and opens the match lobby; LanAddresses
 
         // COOP-01b: co-op can be started from Reloaded's screens. [DevSession] Enabled now only shows the diagnostics
@@ -158,6 +158,10 @@ namespace RavenM.Coop
         // v10 (COOP-04b): coordinated Spec Ops insertion. Reloaded sets CoordinatedInsert; then in co-op Spec Ops the
         // first deploy press is READY (pressing again takes it back) and nobody inserts until the host's one insert
         // event: automatic once everyone present is ready, or InsertNow (the guest then follows when they ready).
+        // v12 (Nick 11 Dec): squad radioman relays in co-op Spec Ops. Reloaded sets this (it owns the relay words);
+        // without it the host never sends the "#relay|" marker lines.
+        public static bool RadioRelays { get { return CoopRadio.RelaysEnabled; } set { CoopRadio.RelaysEnabled = value; } }
+
         public static bool CoordinatedInsert { get { return CoopInsert.Enabled; } set { CoopInsert.Enabled = value; } }
         public static bool InsertGate { get { return CoopInsert.Gate; } }
         public static bool InsertReady { get { return CoopInsert.LocalReady; } }
