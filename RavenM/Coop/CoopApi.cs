@@ -6,7 +6,7 @@ namespace RavenM.Coop
 {
     public static class CoopApi
     {
-        public const int ApiVersion = 5;   // v5: AvatarSize/AvatarRgba. v4: HideRavenMUi. v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
+        public const int ApiVersion = 6;   // v6 (COOP-02b): Content*. v5: AvatarSize/AvatarRgba. v4: HideRavenMUi. v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
         // v2   // v2 (COOP-01b): Available no longer needs the dev panel; Host binds LAN and opens the match lobby; LanAddresses
 
         // COOP-01b: co-op can be started from Reloaded's screens. [DevSession] Enabled now only shows the diagnostics
@@ -64,6 +64,30 @@ namespace RavenM.Coop
         // Nick 11 Dec: Reloaded draws the co-op UI, so RavenM's own lobby panel, Multiplayer button, chat window, ping
         // label and startup hint stay hidden (ping markers, name tags and the F10 diagnostics panel remain).
         public static bool HideRavenMUi { get; set; }
+
+        // v6 (COOP-02b): the guest's content check against the host's Workshop mods (Gate F). When it refuses, the
+        // session ends with the reason in LastError and these describe each problem: "Missing|Title",
+        // "Outdated|Title" (guest can download) or "Newer|Title" (the host must update). Nothing downloads unless
+        // the player asks (ContentDownload).
+        public static string[] ContentIssues
+        {
+            get
+            {
+                var l = Content.ContentGate.Issues; var r = new string[l.Count];
+                for (int i = 0; i < l.Count; i++) r[i] = l[i].Kind + "|" + l[i].Title;
+                return r;
+            }
+        }
+        public static int ContentFixable { get { return Content.ContentGate.Fixable; } }
+        public static bool ContentDownloading { get { return Content.ContentGate.Downloading; } }
+        public static bool ContentFinished { get { return Content.ContentGate.Finished; } }
+        public static bool ContentNeedsRestart { get { return Content.ContentGate.NeedsRestart; } }
+        public static string ContentStatus { get { return Content.ContentGate.Status ?? ""; } }
+        public static bool ContentDownload()
+        {
+            if (Content.ContentGate.Fixable == 0 || Content.ContentGate.Downloading) return false;
+            Content.ContentGate.Download(); return true;
+        }
 
         // v5 (Nick 11 Dec): Steam avatars for the lobby roster. RGBA bytes, top row first, AvatarSize x AvatarSize;
         // null while Steam is still fetching it (ask again later). peer = the other player, else this account.
