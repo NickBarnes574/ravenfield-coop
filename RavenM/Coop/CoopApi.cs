@@ -6,7 +6,7 @@ namespace RavenM.Coop
 {
     public static class CoopApi
     {
-        public const int ApiVersion = 12;   // v12: RadioRelays. v11 (COOP-04c): GuestSquad, SetCallsign, PeerCallsign. v10 (COOP-04b): CoordinatedInsert, InsertGate, InsertReady, PeerInsertReady, Inserted, InsertPending, SetInsertReady, InsertNow. v9: HumanActors, IsHuman (HideRavenMUi also stops RavenM name tags). v8 (COOP-04a): PeerLoad, LoadBarrier, StartWithoutPeer. v7 (COOP-03): SetMatchInfo, MatchInfo, HostEditing. v6 (COOP-02b): Content*. v5: AvatarSize/AvatarRgba. v4: HideRavenMUi. v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
+        public const int ApiVersion = 13;   // v13: SetOwnValue, PeerValue, SetSharedValue, SharedValue, VehicleId, VehicleById (Reloaded mailbox, SO-03 vehicle drops). v12: RadioRelays. v11 (COOP-04c): GuestSquad, SetCallsign, PeerCallsign. v10 (COOP-04b): CoordinatedInsert, InsertGate, InsertReady, PeerInsertReady, Inserted, InsertPending, SetInsertReady, InsertNow. v9: HumanActors, IsHuman (HideRavenMUi also stops RavenM name tags). v8 (COOP-04a): PeerLoad, LoadBarrier, StartWithoutPeer. v7 (COOP-03): SetMatchInfo, MatchInfo, HostEditing. v6 (COOP-02b): Content*. v5: AvatarSize/AvatarRgba. v4: HideRavenMUi. v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
         // v2   // v2 (COOP-01b): Available no longer needs the dev panel; Host binds LAN and opens the match lobby; LanAddresses
 
         // COOP-01b: co-op can be started from Reloaded's screens. [DevSession] Enabled now only shows the diagnostics
@@ -177,6 +177,43 @@ namespace RavenM.Coop
         public static Actor[] GuestSquad { get { return CoopSquads.GuestSquadMembers; } }
         public static void SetCallsign(string callsign) { CoopSquads.SetCallsign(callsign); }
         public static string PeerCallsign { get { return CoopSquads.PeerCallsign; } }
+
+        // v13 (SO-03 vehicle drops, Nick 16 Dec): a small key/value mailbox Reloaded owns, carried by the session's
+        // existing lobby data (no new packet type). Keys must start with "rl_". Own = this player's member data (the
+        // other player reads it with PeerValue); Shared = lobby data, host writes, everyone reads. Unchanged values are
+        // not resent (DevLobbyStore dedups).
+        static bool Mailbox(string key) { return DevSession.DevLobby.Active && key != null && key.StartsWith("rl_"); }
+        public static bool SetOwnValue(string key, string value)
+        {
+            if (!Mailbox(key)) return false;
+            Steamworks.SteamMatchmaking.SetLobbyMemberData(DevSession.DevLobby.LobbyId, key, value ?? "");
+            return true;
+        }
+        public static string PeerValue(string key)
+        {
+            if (!Mailbox(key) || !DevSession.DevLobby.Store.OtherPresent) return "";
+            return DevSession.DevLobby.Store.GetMember(DevSession.DevLobby.Store.OtherId, key) ?? "";
+        }
+        public static bool SetSharedValue(string key, string value)
+        {
+            if (!Mailbox(key) || !DevSession.DevLobby.Store.IsHost) return false;
+            Steamworks.SteamMatchmaking.SetLobbyData(DevSession.DevLobby.LobbyId, key, value ?? "");
+            return true;
+        }
+        public static string SharedValue(string key) { return Mailbox(key) ? DevSession.DevLobby.Store.Get(key) ?? "" : ""; }
+        // RavenM's network id of a vehicle (the same on both machines), -1 = not networked.
+        public static int VehicleId(Vehicle v)
+        {
+            if (v == null) return -1;
+            var g = v.GetComponent<GuidComponent>();
+            return g != null ? g.guid : -1;
+        }
+        public static Vehicle VehicleById(int id)
+        {
+            var net = IngameNetManager.instance;
+            Vehicle v;
+            return net != null && net.ClientVehicles != null && net.ClientVehicles.TryGetValue(id, out v) ? v : null;
+        }
 
         // v9: the other human players in this match (remote actors RavenM drives for them; never AI, never the local
         // player). Game Actor objects: position, facing, health (synced in actor packets), dead, seat.
