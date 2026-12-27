@@ -32,6 +32,7 @@ namespace RavenM.DevSession
         ConfigEntry<string> cfgAddress;
 
         HSteamListenSocket listen = HSteamListenSocket.Invalid;
+        HSteamListenSocket steamListen = HSteamListenSocket.Invalid;      // the same session through Steam's network (friends only)
         HSteamNetPollGroup poll = HSteamNetPollGroup.Invalid;
         HSteamNetConnection toHost = HSteamNetConnection.Invalid;          // guest side
         class Peer { public HSteamNetConnection Conn; public bool Welcomed; public float Since; public byte Id; public string Name = ""; public ulong SteamId; public float LastHeard, LastPing; public int RttMs = -1; }
@@ -44,7 +45,7 @@ namespace RavenM.DevSession
         bool show; Rect win = new Rect(40, 120, 460, 10);
         string addressField;
         const int MaxGuests = 1;                // Gate A/B: one guest
-        const float HandshakeTimeout = 10f, PingEvery = 1f, SilenceTimeout = 60f;   // was 15 s: a guest loading a level blocks its main thread ~17 s on one laptop (Gate C, 10 Dec)
+        const float SteamConnectSeconds = 40f, HandshakeTimeout = 10f, PingEvery = 1f, SilenceTimeout = 60f;   // was 15 s: a guest loading a level blocks its main thread ~17 s on one laptop (Gate C, 10 Dec)
         static readonly System.Random rng = new System.Random();
 
         // Used by DevLobby (Gate B).
@@ -179,7 +180,7 @@ namespace RavenM.DevSession
         {
             var s = instance;
             if (s == null || s.Current == State.Off) return false;
-            if (sock != HSteamListenSocket.Invalid && sock == s.listen) return true;
+            if (sock != HSteamListenSocket.Invalid && (sock == s.listen || sock == s.steamListen)) return true;
             if (conn == s.toHost && conn != HSteamNetConnection.Invalid) return true;
             foreach (var p in s.peers) if (p.Conn == conn) return true;
             return false;
@@ -275,6 +276,7 @@ namespace RavenM.DevSession
                 listen = SteamNetworkingSockets.CreateListenSocketIP(ref addr, 0, null);
                 if (listen == HSteamListenSocket.Invalid) { SetState(State.Failed, "Could not listen on port " + cfgPort.Value + " (in use?)"); return; }
                 poll = SteamNetworkingSockets.CreatePollGroup();
+                if (lan) OpenSteam();
                 sessionId = (uint)rng.Next(1, int.MaxValue);
                 IsHost = true; hostLan = lan; peers.Clear(); msgsIn = msgsOut = dropped = 0; LastError = "";
                 SetState(State.Hosting);
@@ -283,11 +285,50 @@ namespace RavenM.DevSession
             catch (Exception e) { SetState(State.Failed, "Host failed: " + e.Message); Teardown(); }
         }
 
+        // Also reachable through Steam. Without it the session still works on the local network.
+        public bool SteamOpen { get { return steamListen != HSteamListenSocket.Invalid; } }
+        void OpenSteam()
+        {
+            try
+            {
+                SteamNetworkingUtils.InitRelayNetworkAccess();
+                steamListen = SteamNetworkingSockets.CreateListenSocketP2P(SteamRoute.SessionPort, 0, null);
+                Log(SteamOpen ? "Also reachable through Steam (friends only)" : "Steam route not available: local network only");
+                if (SteamOpen) SteamFriendsList.Announce(true);
+            }
+            catch (Exception e) { Log("Steam route failed, local network only: " + e.Message); }
+        }
+
+        public static SteamNetworkingIdentity Identity(ulong steamId)
+        {
+            var id = new SteamNetworkingIdentity { m_eType = ESteamNetworkingIdentityType.k_ESteamNetworkingIdentityType_SteamID };
+            id.SetSteamID(new CSteamID(steamId));
+            return id;
+        }
+
+        public static SteamNetworkingConfigValue_t InitialTimeout(int ms)
+        {
+            return new SteamNetworkingConfigValue_t
+            {
+                m_eValue = ESteamNetworkingConfigValue.k_ESteamNetworkingConfig_TimeoutInitial,
+                m_eDataType = ESteamNetworkingConfigDataType.k_ESteamNetworkingConfig_Int32,
+                m_val = new SteamNetworkingConfigValue_t.OptionValue { m_int32 = ms },
+            };
+        }
+
+        bool viaSteam;      // guest: this attempt goes through Steam
         public void Connect(string address)
         {
             if (Current != State.Off && Current != State.Failed) return;
             var addr = new SteamNetworkingIPAddr();
-            if (!addr.ParseString(address ?? "")) { SetState(State.Failed, "Not an address: " + address); return; }
+            ulong hostId = SteamRoute.Parse(address);
+            viaSteam = SteamRoute.Is(address);
+            if (viaSteam)
+            {
+                if (hostId == 0) { SetState(State.Failed, "Not an address: " + address); return; }
+                if (hostId == SteamUser.GetSteamID().m_SteamID) { SetState(State.Failed, "That is your own Steam friend code"); return; }
+            }
+            else if (!addr.ParseString(address ?? "")) { SetState(State.Failed, "Not an address: " + address); return; }
             if (addr.m_port == 0) addr.m_port = (ushort)cfgPort.Value;
             try
             {
@@ -295,7 +336,14 @@ namespace RavenM.DevSession
                 cfgAddress.Value = address;
                 Content.ContentGate.Reason = "";   // a new attempt: an old content refusal no longer applies
                 IsHost = false; msgsIn = msgsOut = dropped = 0; LastError = ""; rttMs = -1;
-                toHost = SteamNetworkingSockets.ConnectByIPAddress(ref addr, 0, null);
+                if (viaSteam)
+                {
+                    SteamNetworkingUtils.InitRelayNetworkAccess();
+                    var id = Identity(hostId);
+                    toHost = SteamNetworkingSockets.ConnectP2P(ref id, SteamRoute.SessionPort, 1, new[] { InitialTimeout((int)(SteamConnectSeconds * 1000f)) });
+                    Log("Connecting through Steam to " + ShortId(hostId));
+                }
+                else toHost = SteamNetworkingSockets.ConnectByIPAddress(ref addr, 0, null);
                 if (toHost == HSteamNetConnection.Invalid) { SetState(State.Failed, "Connect refused locally"); return; }
                 SetState(State.Connecting);
             }
@@ -327,6 +375,8 @@ namespace RavenM.DevSession
             toHost = HSteamNetConnection.Invalid;
             if (listen != HSteamListenSocket.Invalid) SteamNetworkingSockets.CloseListenSocket(listen);
             listen = HSteamListenSocket.Invalid;
+            if (SteamOpen) { SteamNetworkingSockets.CloseListenSocket(steamListen); SteamFriendsList.Announce(false); }
+            steamListen = HSteamListenSocket.Invalid;
             if (poll != HSteamNetPollGroup.Invalid) SteamNetworkingSockets.DestroyPollGroup(poll);
             poll = HSteamNetPollGroup.Invalid;
             sessionId = 0; myPeerId = 0; rttMs = -1; hostName = "";
@@ -347,6 +397,17 @@ namespace RavenM.DevSession
             {
                 if (st == ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_Connecting)
                 {
+                    if (cb.m_info.m_hListenSocket == steamListen)
+                    {
+                        ulong who = RemoteSteamId(cb.m_hConn);
+                        string no = SteamRoute.Refuse(who, who != 0 && SteamFriendsList.IsFriend(who));
+                        if (no != null)
+                        {
+                            Log("Refused a Steam connection from " + ShortId(who) + ": " + no);
+                            SteamNetworkingSockets.CloseConnection(cb.m_hConn, Handshake.EndRejected, "Rejected: " + no, false);
+                            return;
+                        }
+                    }
                     // Transport accept only; the hello decides. Cap half-open connections too.
                     if (peers.Count >= MaxGuests + 2 || SteamNetworkingSockets.AcceptConnection(cb.m_hConn) != EResult.k_EResultOK)
                     { SteamNetworkingSockets.CloseConnection(cb.m_hConn, 0, "busy", false); return; }
@@ -508,7 +569,8 @@ namespace RavenM.DevSession
                     default: dropped++; break;
                 }
             });
-            if (Current == State.Connecting && now - stateSince > 20f) { Teardown(); SetState(State.Failed, "Host unreachable (timed out after 20 s)"); }
+            float limit = viaSteam ? SteamConnectSeconds : 20f;      // the first time, Steam has to find its relays
+            if (Current == State.Connecting && now - stateSince > limit) { Teardown(); SetState(State.Failed, "Host unreachable (timed out after " + limit + " s)"); }
             else if (Current == State.Handshaking && now - stateSince > HandshakeTimeout) { Teardown(); SetState(State.Failed, "No answer to hello"); }
             else if (Current == State.Connected)
             {
@@ -650,8 +712,8 @@ namespace RavenM.DevSession
             sb.AppendLine("state " + Current + " role " + (IsHost ? "host" : "guest") + " session " + sessionId.ToString("X8") + " peer " + myPeerId);
             sb.AppendLine("protocol " + Handshake.Protocol + " ravenm " + me.RavenMBuild + " reloaded " + (me.ReloadedVersion == "" ? "(none)" : me.ReloadedVersion) + " game " + me.GameBuild);
             sb.AppendLine("guests " + peers.FindAll(x => x.Welcomed).Count + " rtt_ms " + Rtt() + " steam_ping_ms " + SteamPing() + " in " + msgsIn + " out " + msgsOut + " dropped " + dropped);
-            sb.AppendLine("bind_lan " + BindLan + " allow_without_auth " + cfgAllowWithoutAuth.Value + " transport direct-ip port " + cfgPort.Value + "/" + (cfgPort.Value + 1)
-                + (IsHost ? "" : " host_address " + cfgAddress.Value) + " lan_ipv4 " + LanAddresses() + " net_sim " + NetSimText);
+            sb.AppendLine("bind_lan " + BindLan + " allow_without_auth " + cfgAllowWithoutAuth.Value + " transport " + (IsHost ? (SteamOpen ? "direct-ip+steam" : "direct-ip") : viaSteam ? "steam" : "direct-ip") + " port " + cfgPort.Value + "/" + (cfgPort.Value + 1)
+                + (IsHost ? "" : " host_address " + SteamRoute.ForLog(cfgAddress.Value)) + " lan_ipv4 " + LanAddresses() + " net_sim " + NetSimText);
             ulong selfSteam = 0; try { selfSteam = SteamUser.GetSteamID().m_SteamID; } catch { }
             ulong peerSteam = IsHost ? GuestSteamId : hostSteamId;
             sb.AppendLine("identity me " + ShortId(selfSteam) + " (" + me.Name + ") peer " + ShortId(peerSteam) + " (" + (IsHost ? (GuestName ?? "-") : hostName) + ")"
