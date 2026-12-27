@@ -40,7 +40,7 @@ namespace RavenM.Content
         // Guest, on entering the lobby. True = refused (the caller skips RavenM's download path).
         public static bool GuestRefuses(string manifest, IList<PublishedFileId_t> serverMods)
         {
-            Issues.Clear(); Reason = ""; downloading.Clear(); downloadStarted = false; hadUpdates = false; Status = "";
+            Issues.Clear(); Reason = ""; downloading.Clear(); downloadStarted = false; hadUpdates = false; Status = ""; Finished = false; NeedsRestart = false;
             if (string.IsNullOrEmpty(manifest))
             {
                 // Host without a manifest (upstream RavenM): ids only, no versions, still no automatic download.
@@ -109,9 +109,14 @@ namespace RavenM.Content
                     catch (System.Exception e) { Plugin.logger.LogWarning("[Content] could not add " + id + ": " + e.InnerException?.Message); }
             }
             Plugin.logger.LogInfo("[Content] downloads finished (" + downloading.Count + ")");
+            Finished = true; NeedsRestart = hadUpdates;
             Status = hadUpdates ? "Downloaded. Restart this game copy (updated mods load at start), then Connect." : "Downloaded. Press Connect to join again.";
             downloading.Clear(); Issues.Clear();
         }
+
+        // COOP-02b (CoopApi): download progress for Reloaded's screen.
+        public static bool Downloading { get { return downloadStarted && downloading.Count > 0; } }
+        public static bool Finished, NeedsRestart;
 
         public static int Fixable { get { int n = 0; foreach (var i in Issues) if (i.GuestCanFix) n++; return n; } }
 

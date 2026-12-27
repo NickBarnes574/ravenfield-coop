@@ -6,6 +6,7 @@
 // Ids: both copies can run on ONE Steam account, so they have the same real SteamID. Each copy sees itself as its
 // real id and the other copy as Other = real id with the lowest bit flipped. Lobby "owner" written by the host is
 // rewritten on the guest to that Other id, so "the owner" never resolves to the guest itself.
+// Two accounts (COOP-00): Other becomes the peer's real SteamID once the connection reports it.
 using System.Collections.Generic;
 
 namespace RavenM.DevSession
@@ -91,7 +92,16 @@ namespace RavenM.DevSession
             other[key] = value ?? "";
         }
 
-        public void OtherJoined(string name) { OtherPresent = true; OtherName = name ?? ""; }
+        public void OtherJoined(string name) { OtherJoined(name, 0); }
+
+        // COOP-00: on two Steam accounts the connection tells us the other copy's real SteamID; use it so chat,
+        // "owner" and persona lookups name the real account. The same account (or no Steam identity) keeps Other.
+        public void OtherJoined(string name, ulong realOther)
+        {
+            OtherPresent = true; OtherName = name ?? "";
+            if (realOther != 0 && realOther != SelfId) OtherId = realOther;
+        }
+        public bool OtherIsRealAccount { get { return OtherId != OtherOf(SelfId); } }
         public void OtherLeft() { OtherPresent = false; other.Clear(); }
     }
 }

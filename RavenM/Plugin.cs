@@ -339,6 +339,7 @@ namespace RavenM
         public void OnGUI()
         {
             if (maxlifetime < Time.time) Destroy(this);
+            if (Coop.CoopApi.HideRavenMUi) return;
             var rect = new Rect(10, Screen.height - 20, Screen.width, 40);
             if (overwrittenStringToShow == null)
             {

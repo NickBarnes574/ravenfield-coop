@@ -128,7 +128,7 @@ namespace RavenM
 
         private void OnGUI()
         {
-            if (LobbySystem.instance.InLobby)
+            if (LobbySystem.instance.InLobby && !Coop.CoopApi.HideRavenMUi)
                 CreateChatArea();
         }
 

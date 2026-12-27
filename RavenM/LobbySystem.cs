@@ -88,7 +88,9 @@ namespace RavenM
                 if ((bool)typeof(LoadoutUi).GetField("hasAcceptedLoadoutOnce", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(LoadoutUi.instance))
                     return true;
 
-                // Wait for everyone to load in first.
+                // Wait for everyone to load in first. COOP-04a (Nick 11 Dec): the host may choose to start without a
+                // guest that is still loading (asked after 15 s by Reloaded); the guest then drops in when loaded.
+                if (!Coop.CoopSession.SkipLoadWait)
                 foreach (var memberId in LobbySystem.instance.GetLobbyMembers())
                 {
                     if (SteamMatchmaking.GetLobbyMemberData(LobbySystem.instance.ActualLobbyID, memberId, "ready") != "yes")
@@ -100,6 +102,8 @@ namespace RavenM
                         return false;
                     }
                 }
+                // COOP-04b: in co-op Spec Ops the first deploy press is READY; the deploy waits for the host's insert.
+                if (!Coop.CoopInsert.OnDeployPress()) return false;
             }
             if (IngameNetManager.instance.IsHost || LobbySystem.instance.IsLobbyOwner)
             {
@@ -809,8 +813,11 @@ namespace RavenM
             return Plugin.BuildGUID == SteamMatchmaking.GetLobbyData(id, HASH_LOBBYDATA_BUILDID);
         }
 
+        int lastAppliedNight = -1; InstantActionConfigMenu lastNightMenu;   // guest: night value last pushed into the stock menu's preview (-1 = none yet)
+
         private void OnLobbyEnter(LobbyEnter_t pCallback)
         {
+            lastAppliedNight = -1;
             Plugin.logger.LogInfo("Joined lobby!");
             CurrentBannedMembers.Clear();
             LobbySetCache.Clear();
@@ -1135,10 +1142,17 @@ namespace RavenM
                 return;
             // Gate F: the stock Instant Action menu may not exist yet (host opened the lobby from Reloaded's main menu
             // right after launch): Update threw a NullReferenceException every frame until it did (548x).
-            if (InstantActionConfigMenu.instance == null || MainMenu.instance == null)
+            if (MainMenu.instance == null)
+                return;
+            // COOP-00 G3 (11 Dec): InstantActionConfigMenu.instance is set in Awake, i.e. only once the stock IA page has
+            // been opened in this menu scene. A guest sent back to the menu while a Reloaded screen covered it never got
+            // that page opened, so this returned forever and the guest never followed the host's next start. Open it first.
+            if (InstantActionConfigMenu.instance == null && InLobby && !IsLobbyOwner && GameManager.IsInMainMenu())
+                MainMenu.instance.OpenPageIndex(MainMenu.PAGE_INSTANT_ACTION);
+            if (InstantActionConfigMenu.instance == null)
                 return;
 
-            if (Input.GetKeyDown(KeyCode.M) && !InLobby)
+            if (Input.GetKeyDown(KeyCode.M) && !InLobby && !Coop.CoopApi.HideRavenMUi)
             {
                 if (GUIStack.Count == 0)
                     GUIStack.Push(GUIStackState.Main);
@@ -1175,6 +1189,10 @@ namespace RavenM
             var mapEntryData = instantActionConfigMenu.Field("selectedMap").GetValue<MapEntryData>();
             var playerTeamDD = instantActionConfigMenu.Field("playerTeamDD").GetValue<TMP_Dropdown>();
             var nightToggle = instantActionConfigMenu.Field("nightToggle").GetValue<Toggle>();
+            // COOP-01b (11 Dec): one NullReferenceException right after a host opened the lobby from Reloaded's screens,
+            // before the stock IA page had picked a map. Wait for the menu to be complete.
+            if (mapEntryData == null || playerTeamDD == null || nightToggle == null)
+                return;
             if (isChatOnlyLobby)
             {
                 SetLobbyMemberDataDedup("team", HASH_LOBBYDATAM_TEAM_GUEST);
@@ -1318,10 +1336,23 @@ namespace RavenM
             else if (SteamMatchmaking.GetLobbyMemberData(ActualLobbyID, SteamUser.GetSteamID(), "loaded") == "yes")
             {
                 var modeType = GetGameMode(SteamMatchmaking.GetLobbyData(ActualLobbyID, "gameMode"));
-                if (modeType != currentGameMode)  // FIXME: the game mode should be chosen after the map is selected?
+                // COOP-00 (11 Dec): an unknown or empty lobby mode gave None here, never equal to currentGameMode, so
+                // SetGameMode(reset) ran every frame in the guest's menu: native memory grew ~4 MB/s until Linux
+                // killed the game. Ignore None, and remember what we set.
+                if (modeType != BuiltInGameMode.None && modeType != currentGameMode)  // FIXME: the game mode should be chosen after the map is selected?
+                {
                     SetMenuGameMode(modeType);
+                    currentGameMode = modeType;
+                }
                 var isNightEnable = ParseLobbyBool(SteamMatchmaking.GetLobbyData(ActualLobbyID, "nightMode"));
-                InstantActionConfigMenu.instance.ToggleNight(isNightEnable);
+                // COOP-02 idle test (11 Dec): ToggleNight = PreviewTerrain.Apply + GamePreview.UpdatePreview, and the guest
+                // called it every frame: the desktop's memory grew ~2.6 GB a minute in the lobby. Only on a change.
+                if (!ReferenceEquals(lastNightMenu, InstantActionConfigMenu.instance)) { lastNightMenu = InstantActionConfigMenu.instance; lastAppliedNight = -1; }   // new menu scene
+                if (lastAppliedNight != (isNightEnable ? 1 : 0))
+                {
+                    InstantActionConfigMenu.instance.ToggleNight(isNightEnable);
+                    lastAppliedNight = isNightEnable ? 1 : 0;
+                }
                 nightToggle.isOn = isNightEnable;
                 instantActionConfigMenu.Field("configFlagsToggle").GetValue<Toggle>().isOn = false;
                 instantActionConfigMenu.Field("botAmountEagleIF").GetValue<TMP_InputField>().text = SteamMatchmaking.GetLobbyData(ActualLobbyID, "botAmountEagle");
@@ -1559,6 +1590,7 @@ namespace RavenM
 
         private void OnGUI()
         {
+            if (Coop.CoopApi.HideRavenMUi) return;
             if (GameManager.instance == null || GameManager.IsIngame(out _) && (Settings.showInLobbyMenuAtPauseMenu.Value ? (IngameMenuUi.instance != null && !IngameMenuUi.instance.canvas.enabled) : (LoadoutUi.instance != null && LoadoutUi.HasBeenClosed())))
                 return;
 

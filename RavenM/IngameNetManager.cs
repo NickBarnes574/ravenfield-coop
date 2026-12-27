@@ -861,7 +861,7 @@ namespace RavenM
             SteamNetConnectionRealTimeStatus_t pStats = new SteamNetConnectionRealTimeStatus_t();
             SteamNetConnectionRealTimeLaneStatus_t pLanes = new SteamNetConnectionRealTimeLaneStatus_t();
             SteamNetworkingSockets.GetConnectionRealTimeStatus(C2SConnection, ref pStats, 0, ref pLanes);
-            GUI.Label(new Rect(10, 80, 200, 40), $"Ping: {pStats.m_nPing} ms");
+            if (!Coop.CoopApi.HideRavenMUi) GUI.Label(new Rect(10, 80, 200, 40), $"Ping: {pStats.m_nPing} ms");
 
             if (Settings.debugMode.Value && _showSpecificOutbound)
             {
@@ -1380,6 +1380,12 @@ namespace RavenM
                                         if (ClientActors.ContainsKey(actor_packet.Id))
                                         {
                                             actor = ClientActors[actor_packet.Id];
+                                            // COOP-04c: names change after creation (Spec Ops callsigns, per-player squads).
+                                            if (actor != null && actor_packet.Name != null && actor.name != actor_packet.Name)
+                                            {
+                                                actor.name = actor_packet.Name;
+                                                try { if (actor.scoreboardEntry != null) actor.scoreboardEntry.UpdateNameLabel(); } catch { }
+                                            }
                                         }
                                         else
                                         {
@@ -1742,6 +1748,11 @@ namespace RavenM
 
                                     var seat = vehicle.seats[enterSeatPacket.SeatId];
 
+                                    // COOP-04d: two humans picked the same seat at the same moment. The host keeps it; the
+                                    // guest's player moves to the next free seat (or gets out) and tells the host as usual.
+                                    if (Coop.CoopSeats.Contested(actor, seat))
+                                        break;
+
                                     // TODO: Is it possible to switch into vehicles without getting out first?
                                     if (actor.IsSeated())
                                     {
@@ -2023,7 +2034,8 @@ namespace RavenM
                                                         if (actor != FpsActorController.instance.actor && actor.team == FpsActorController.instance.actor.team)
                                                         {
                                                             attackers.Add(actor);
-                                                            FpsActorController.instance.playerSquad.AddMember(actor.controller);
+                                                            // COOP-04c: in a co-op session the guest's squad is only the AI the host gives it (CoopSquads).
+                                                            if (!DevSession.DevLobby.Active) FpsActorController.instance.playerSquad.AddMember(actor.controller);
                                                         }
                                                     }
                                                     specOpsObj.attackerActors = attackers.ToArray();
