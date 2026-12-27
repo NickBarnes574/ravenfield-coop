@@ -84,6 +84,14 @@ static class HandshakeTests
         T(Handshake.DescribeEnd(4000, null, false) == "Connection lost: reason 4000", "loss without text");
 
         // Gate B lobby messages
+        // Internet co-op through Steam
+        T(SteamRoute.Address(76561197960265728UL + 123456789UL) == "steam:123456789", "steam address from an id");
+        T(SteamRoute.Parse("steam:123456789") == 76561197960265728UL + 123456789UL, "friend code -> id");
+        T(SteamRoute.Parse("steam:" + (76561197960265728UL + 5UL)) == 76561197960265728UL + 5UL, "full id accepted");
+        T(SteamRoute.Parse("steam:") == 0 && SteamRoute.Parse("steam:0") == 0 && SteamRoute.Parse("steam:abc") == 0 && SteamRoute.Parse("steam:99999999999") == 0, "bad codes refused");
+        T(SteamRoute.Parse("192.168.1.20:27515") == 0 && !SteamRoute.Is("192.168.1.20:27515") && !SteamRoute.Is(null), "an IP is no steam address");
+        T(SteamRoute.ForLog("steam:123456789") == "steam:...6789" && SteamRoute.ForLog("steam:12") == "steam:...12" && SteamRoute.ForLog("10.0.0.2:1") == "10.0.0.2:1", "log hides the code");
+        T(SteamRoute.Refuse(0, true) != null && SteamRoute.Refuse(5, false) != null && SteamRoute.Refuse(5, true) == null, "friends only");
         var ld = Handshake.Decode(Handshake.Encode(new DevMessage { Type = DevMsg.LobbyData, Key = "map", Value = "Island" }));
         T(ld != null && ld.Type == DevMsg.LobbyData && ld.Key == "map" && ld.Value == "Island", "lobby data round trip");
         var big = new string('w', Handshake.MaxValue);
