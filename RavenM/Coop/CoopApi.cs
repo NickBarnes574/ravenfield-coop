@@ -6,7 +6,7 @@ namespace RavenM.Coop
 {
     public static class CoopApi
     {
-        public const int ApiVersion = 13;   // v13: SetOwnValue, PeerValue, SetSharedValue, SharedValue, VehicleId, VehicleById (Reloaded mailbox, SO-03 vehicle drops). v12: RadioRelays. v11 (COOP-04c): GuestSquad, SetCallsign, PeerCallsign. v10 (COOP-04b): CoordinatedInsert, InsertGate, InsertReady, PeerInsertReady, Inserted, InsertPending, SetInsertReady, InsertNow. v9: HumanActors, IsHuman (HideRavenMUi also stops RavenM name tags). v8 (COOP-04a): PeerLoad, LoadBarrier, StartWithoutPeer. v7 (COOP-03): SetMatchInfo, MatchInfo, HostEditing. v6 (COOP-02b): Content*. v5: AvatarSize/AvatarRgba. v4: HideRavenMUi. v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
+        public const int ApiVersion = 14;   // v14: SteamCode, FriendsHosting, Join("steam:<code>") (internet co-op through Steam). v13: SetOwnValue, PeerValue, SetSharedValue, SharedValue, VehicleId, VehicleById (Reloaded mailbox, SO-03 vehicle drops). v12: RadioRelays. v11 (COOP-04c): GuestSquad, SetCallsign, PeerCallsign. v10 (COOP-04b): CoordinatedInsert, InsertGate, InsertReady, PeerInsertReady, Inserted, InsertPending, SetInsertReady, InsertNow. v9: HumanActors, IsHuman (HideRavenMUi also stops RavenM name tags). v8 (COOP-04a): PeerLoad, LoadBarrier, StartWithoutPeer. v7 (COOP-03): SetMatchInfo, MatchInfo, HostEditing. v6 (COOP-02b): Content*. v5: AvatarSize/AvatarRgba. v4: HideRavenMUi. v3 (COOP-02a): LocalReady, PeerReady, SetReady, LocalName
         // v2   // v2 (COOP-01b): Available no longer needs the dev panel; Host binds LAN and opens the match lobby; LanAddresses
 
         // COOP-01b: co-op can be started from Reloaded's screens. [DevSession] Enabled now only shows the diagnostics
@@ -34,6 +34,19 @@ namespace RavenM.Coop
                 return e;
             }
         }
+        // Internet co-op through Steam (v14). The host's friend code ("" = this session is not reachable through Steam),
+        // and the Steam friends who host now, "address|name" each; Join takes that address.
+        public static string SteamCode
+        {
+            get
+            {
+                var ds = DevSession.DevSession.instance;
+                if (ds == null || !ds.IsHost || !ds.SteamOpen) return "";
+                try { return DevSession.SteamRoute.Code(Steamworks.SteamUser.GetSteamID().m_SteamID).ToString(); } catch { return ""; }
+            }
+        }
+        public static string[] FriendsHosting { get { return DevSession.SteamFriendsList.Hosting(); } }
+
         public static string Describe() { return CoopSession.Model.Describe(); }
 
         public static string PeerName

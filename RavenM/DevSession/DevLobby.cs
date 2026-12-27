@@ -19,6 +19,7 @@ namespace RavenM.DevSession
         public static bool Active;
         static bool leaving;
         static HSteamListenSocket gameSocket = HSteamListenSocket.Invalid;
+        static HSteamListenSocket steamGameSocket = HSteamListenSocket.Invalid;     // the same match through Steam's network
 
         public static bool Is(CSteamID lobby) { return Active && lobby == LobbyId; }
 
@@ -174,17 +175,29 @@ namespace RavenM.DevSession
             if (!s.BindLan) addr.SetIPv4(0x7F000001, port); else addr.m_port = port;
             gameSocket = SteamNetworkingSockets.CreateListenSocketIP(ref addr, 0, null);
             Log(gameSocket == HSteamListenSocket.Invalid ? "Could not listen for the match on port " + port : "Match listens on port " + port);
+            if (!s.SteamOpen) return;
+            steamGameSocket = SteamNetworkingSockets.CreateListenSocketP2P(SteamRoute.MatchPort, 0, null);
+            Log(steamGameSocket == HSteamListenSocket.Invalid ? "Could not listen for the match through Steam" : "Match also listens through Steam");
         }
 
         public static void CloseGameSocket()
         {
             if (gameSocket != HSteamListenSocket.Invalid) SteamNetworkingSockets.CloseListenSocket(gameSocket);
             gameSocket = HSteamListenSocket.Invalid;
+            if (steamGameSocket != HSteamListenSocket.Invalid) SteamNetworkingSockets.CloseListenSocket(steamGameSocket);
+            steamGameSocket = HSteamListenSocket.Invalid;
         }
 
         // IngameNetManager.OnConnectionStatus: a connection on our match socket is the dev guest (the dev session
         // already checked its build), so the Steam lobby membership check does not apply.
         public static bool IsGameSocket(HSteamListenSocket sock) { return Active && sock != HSteamListenSocket.Invalid && sock == gameSocket; }
+
+        // Through Steam everybody can knock, so the match lets in only the guest this session welcomed.
+        public static bool IsGuestThroughSteam(HSteamListenSocket sock, CSteamID who)
+        {
+            return Active && sock != HSteamListenSocket.Invalid && sock == steamGameSocket && DevSession.instance != null
+                && who.m_SteamID != 0 && who.m_SteamID == DevSession.instance.GuestSteamId;
+        }
 
         // Gate B run 7: the host crashed natively inside steamclient a few seconds after RavenM re-created its
         // P2P listen socket and connected to itself over Steam's relay (Replay, and quit to menu in run 4), with
@@ -196,16 +209,18 @@ namespace RavenM.DevSession
 
         static HSteamNetConnection ConnectGame(string host)
         {
+            if (SteamRoute.Is(host))
+            {
+                var id = DevSession.Identity(SteamRoute.Parse(host));
+                var sc = SteamNetworkingSockets.ConnectP2P(ref id, SteamRoute.MatchPort, 1, new[] { DevSession.InitialTimeout(2 * 60 * 1000) });
+                Log("Match connection through Steam" + (sc == HSteamNetConnection.Invalid ? " refused locally" : " started"));
+                return sc;
+            }
             var addr = new SteamNetworkingIPAddr();
             if (!addr.ParseString(host)) { Log("Bad host address " + host); return HSteamNetConnection.Invalid; }
             if (addr.m_port == 0) addr.m_port = (ushort)DevSession.instance.Port;
             addr.m_port = (ushort)(addr.m_port + 1);
-            var timeout = new SteamNetworkingConfigValue_t
-            {
-                m_eValue = ESteamNetworkingConfigValue.k_ESteamNetworkingConfig_TimeoutInitial,
-                m_eDataType = ESteamNetworkingConfigDataType.k_ESteamNetworkingConfig_Int32,
-                m_val = new SteamNetworkingConfigValue_t.OptionValue { m_int32 = 2 * 60 * 1000 },
-            };
+            var timeout = DevSession.InitialTimeout(2 * 60 * 1000);
             var c = SteamNetworkingSockets.ConnectByIPAddress(ref addr, 1, new[] { timeout });
             Log("Match connection to port " + addr.m_port + (c == HSteamNetConnection.Invalid ? " refused locally" : " started"));
             return c;
